@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置 — 配置強化助手（完整設定介面）
 // @namespace    https://github.com/mark09012003/ro-idle-mvp-config-generator
-// @version      4.3.7
+// @version      4.3.8
 // @description  使用 ro-idle.app 原生介面樣式，提供掉落物管理、怪物控制，以及可編輯各區塊設定的配置視窗。
 // @author       mark09012003
 // @license      MIT
@@ -23,7 +23,7 @@
   const STYLE_ID = "ro-batch-sync-style";
   const BACKDROP_ID = "ro-batch-sync-backdrop";
   const UPDATE_NOTICE_ID = "ro-batch-sync-update-notice";
-  const SCRIPT_VERSION = "4.3.7";
+  const SCRIPT_VERSION = "4.3.8";
   const SCRIPT_UPDATE_URL = "https://mark09012003.github.io/ro-idle-mvp-config-generator/userscripts/ro-idle-batch-profile-sync.user.js";
   const BACKUP_KEY_PREFIX = "ro-idle:batch-sync:backup:";
   const CATALOG_CACHE_KEY = "ro-idle:batch-sync:catalog:v3";
@@ -1262,8 +1262,9 @@
         flex-direction: column;
       }
       .rbs-batch-win { width: min(1040px, 100%); height: min(90vh, 840px); max-height: min(90vh, 840px); }
-      .rbs-batch-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--edge-mid); }
-      .rbs-batch-tabs > [aria-selected="true"] { font-weight: bold; border-bottom: 2px solid var(--accent, currentColor); }
+      .rbs-batch-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--edge-mid); }
+      .rbs-batch-tabs > .xp-btn[aria-selected="true"],
+      .rbs-batch-tabs > .xp-btn[aria-pressed="true"] { font-weight: bold; }
       .rbs-leaf-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 10px; align-items: start; }
       @media (max-width: 720px) { .rbs-leaf-layout { grid-template-columns: 1fr; } }
       .rbs-scroll.rbs-leaf-list {
@@ -1288,7 +1289,7 @@
       .rbs-leaf-list li[role="option"][aria-disabled="true"] { cursor: default; }
       .rbs-leaf-list li[role="option"]:not([aria-disabled="true"]):hover,
       .rbs-leaf-list li[role="option"][aria-selected="true"] { background: var(--face-2); }
-      .rbs-leaf-list li[role="option"][aria-selected="true"] { font-weight: bold; box-shadow: inset 3px 0 var(--accent, currentColor); }
+      .rbs-leaf-list li[role="option"][aria-selected="true"] { font-weight: bold; }
       .rbs-leaf-list li[role="option"]:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
       .rbs-leaf-list .rbs-leaf-list { list-style: none; margin: 0; padding: 0 0 4px; }
       .rbs-leaf-form { min-width: 0; display: flex; flex-direction: column; gap: 7px; }
@@ -1326,10 +1327,11 @@
       .rbs-config-targets > li[aria-disabled="true"] { cursor: default; }
       .rbs-config-targets > li:not([aria-disabled="true"]):hover,
       .rbs-config-targets > [aria-selected="true"] { background: var(--face-2); }
-      .rbs-config-targets > [aria-selected="true"] { font-weight: bold; box-shadow: inset 3px 0 var(--accent, currentColor); }
+      .rbs-config-targets > [aria-selected="true"] { font-weight: bold; }
       .rbs-config-targets > li:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
-      .rbs-tool-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--edge-mid); }
-      .rbs-tool-tabs > [aria-selected="true"] { font-weight: bold; border-bottom: 2px solid var(--accent, currentColor); }
+      .rbs-tool-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--edge-mid); }
+      .rbs-tool-tabs > .xp-btn[aria-selected="true"],
+      .rbs-tool-tabs > .xp-btn[aria-pressed="true"] { font-weight: bold; }
       @media (max-width: 680px) {
         .rbs-config-layout { grid-template-columns: minmax(0, 1fr); }
         .rbs-config-sidebar { position: static; }
@@ -2775,17 +2777,6 @@
       renderModal();
     };
 
-    const moveRule = (monsterId, dir) => {
-      const holder = scopeMapId ? ensureSingleMapOverride(cfg, scopeMapId) : cfg;
-      const list = Array.isArray(holder.monsterRules) ? [...holder.monsterRules] : [];
-      const i = list.findIndex((r) => Number(r.monsterId) === Number(monsterId));
-      const j = i + dir;
-      if (i < 0 || j < 0 || j >= list.length) return;
-      [list[i], list[j]] = [list[j], list[i]];
-      holder.monsterRules = list;
-      renderModal();
-    };
-
     const scopeBar = createEl("fieldset", { class: "xp-group" }, [
       createEl("legend", { class: "legend" }, ["怪物控制範圍與快速篩選"]),
       createEl("div", { class: "rbs-row", style: "margin-bottom: 5px;" }, [
@@ -2842,7 +2833,7 @@
     ]);
 
     const presetBar = createEl("div", { class: "xp-sunken rbs-between", style: "padding: 5px 8px;" }, [
-      createEl("span", {}, [`顯示 ${displayMobs.length} / ${mobList.length} 隻（上排優先順序由上往下）`]),
+      createEl("span", {}, [`顯示 ${displayMobs.length} / ${mobList.length} 隻`]),
       createEl("div", { class: "rbs-btn-group" }, [
         createEl("button", { type: "button", class: "xp-btn small", onClick: () => runMobPreset("bossEscape") }, ["MVP/Mini 見面逃"]),
         createEl("button", { type: "button", class: "xp-btn small", onClick: () => runMobPreset("skipBoss") }, ["跳過 MVP/Mini"]),
@@ -2858,6 +2849,12 @@
       ["priority", "優先"],
       ["defend", "不主動"],
       ["lure", "引怪"],
+    ];
+    const ESCAPE_BTNS = [
+      ["", "不逃"],
+      ["sight", "見面逃"],
+      ["attacked", "被打逃"],
+      ["afterTarget", "打完再逃"],
     ];
 
     const rows = displayMobs.map((m) => {
@@ -2899,25 +2896,26 @@
           ),
         ]),
         createEl("td", {}, [
-          createEl("div", { class: "rbs-btn-group" }, [
-            ["", "不逃"],
-            ["sight", "見面逃"],
-            ["attacked", "被打逃"],
-            ["afterTarget", "打完再逃"],
-          ].map(([v, label]) => createEl("label", { class: "rbs-check" }, [
-            createEl("input", {
-              type: "radio",
-              name: `rbs-escape-${scopeMapId || "global"}-${m.id}`,
-              value: v,
-              checked: curEscape === v,
-              onChange: () => {
-                if (!entry && !v) return;
-                upsertMonsterRule(cfg, m.id, { escape: v || undefined }, scopeMapId);
-                renderModal();
-              },
-            }),
-            label,
-          ]))),
+          createEl(
+            "div",
+            { class: "rbs-btn-group" },
+            ESCAPE_BTNS.map(([v, label]) =>
+              createEl(
+                "button",
+                {
+                  type: "button",
+                  class: "xp-btn small",
+                  "aria-pressed": curEscape === v ? "true" : "false",
+                  onClick: () => {
+                    if (!entry && !v) return;
+                    upsertMonsterRule(cfg, m.id, { escape: v || undefined }, scopeMapId);
+                    renderModal();
+                  },
+                },
+                [label]
+              )
+            )
+          ),
         ]),
         createEl("td", {}, [
           createEl("input", {
@@ -2936,14 +2934,6 @@
             },
           }),
         ]),
-        createEl("td", {}, [
-          entry
-            ? createEl("div", { class: "rbs-btn-group" }, [
-                createEl("button", { type: "button", class: "xp-btn small", title: "提高優先順序", onClick: () => moveRule(m.id, -1) }, ["▲"]),
-                createEl("button", { type: "button", class: "xp-btn small", title: "降低優先順序", onClick: () => moveRule(m.id, 1) }, ["▼"]),
-              ])
-            : createEl("span", { class: "rbs-dim" }, ["—"]),
-        ]),
       ]);
     });
 
@@ -2953,12 +2943,11 @@
           createEl("tr", {}, [
             createEl("th", {}, ["怪物"]),
             createEl("th", { style: "width: 245px;" }, ["打法動作"]),
-            createEl("th", { style: "width: 210px;" }, ["逃生"]),
+            createEl("th", { style: "width: 245px;" }, ["逃生"]),
             createEl("th", { style: "width: 58px;" }, ["圍攻重"]),
-            createEl("th", { style: "width: 58px;" }, ["順序"]),
           ]),
         ]),
-        createEl("tbody", {}, rows.length ? rows : [createEl("tr", {}, [createEl("td", { colSpan: 5, class: "rbs-dim" }, ["沒有符合條件的怪物。"])])]),
+        createEl("tbody", {}, rows.length ? rows : [createEl("tr", {}, [createEl("td", { colSpan: 4, class: "rbs-dim" }, ["沒有符合條件的怪物。"])])]),
       ]),
     ]);
 
@@ -3259,28 +3248,32 @@
       { id: "batch", label: "批次套用" },
     ];
     const tabs = createEl("div", { class: "rbs-batch-tabs", role: "tablist", "aria-label": "區塊配置" },
-      panels.map(({ id, label }, index) => createEl("button", {
-        id: "rbs-batch-tab-" + id,
-        type: "button",
-        class: "xp-btn",
-        role: "tab",
-        "aria-selected": String(state.batchPanel === id),
-        "aria-controls": "rbs-batch-panel",
-        tabIndex: state.batchPanel === id ? 0 : -1,
-        disabled: state.busy,
-        onClick: () => selectBatchPanel(id),
-        onKeydown: (event) => {
-          const nextIndex = {
-            ArrowLeft: (index + panels.length - 1) % panels.length,
-            ArrowRight: (index + 1) % panels.length,
-            Home: 0,
-            End: panels.length - 1,
-          }[event.key];
-          if (typeof nextIndex !== "number") return;
-          event.preventDefault();
-          selectBatchPanel(panels[nextIndex].id);
-        },
-      }, [label]))
+      panels.map(({ id, label }, index) => {
+        const selected = state.batchPanel === id;
+        return createEl("button", {
+          id: "rbs-batch-tab-" + id,
+          type: "button",
+          class: "xp-btn",
+          role: "tab",
+          "aria-selected": String(selected),
+          "aria-pressed": String(selected),
+          "aria-controls": "rbs-batch-panel",
+          tabIndex: selected ? 0 : -1,
+          disabled: state.busy,
+          onClick: () => selectBatchPanel(id),
+          onKeydown: (event) => {
+            const nextIndex = {
+              ArrowLeft: (index + panels.length - 1) % panels.length,
+              ArrowRight: (index + 1) % panels.length,
+              Home: 0,
+              End: panels.length - 1,
+            }[event.key];
+            if (typeof nextIndex !== "number") return;
+            event.preventDefault();
+            selectBatchPanel(panels[nextIndex].id);
+          },
+        }, [label]);
+      })
     );
     return createEl("div", { style: "display: flex; flex-direction: column; gap: 8px;" }, [
       tabs,
@@ -3307,23 +3300,27 @@
   function renderConfigTabs() {
     const selected = TOOL_TABS.find(({ id }) => id === state.toolTab);
     const tabs = createEl("div", { class: "rbs-tool-tabs", role: "tablist", "aria-label": "掛機設定" },
-      TOOL_TABS.map(({ id, label }, index) => createEl("button", {
-        id: "rbs-tab-" + id,
-        type: "button",
-        class: "xp-btn",
-        role: "tab",
-        "aria-selected": String(state.toolTab === id),
-        "aria-controls": "rbs-tool-panel",
-        tabIndex: state.toolTab === id ? 0 : -1,
-        disabled: state.busy,
-        onClick: () => selectToolTab(id),
-        onKeydown: (event) => {
-          const offsets = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 };
-          if (!Object.hasOwn(offsets, event.key)) return;
-          event.preventDefault();
-          selectToolTab(TOOL_TABS[offsets[event.key]].id);
-        },
-      }, [label]))
+      TOOL_TABS.map(({ id, label }, index) => {
+        const selected = state.toolTab === id;
+        return createEl("button", {
+          id: "rbs-tab-" + id,
+          type: "button",
+          class: "xp-btn",
+          role: "tab",
+          "aria-selected": String(selected),
+          "aria-pressed": String(selected),
+          "aria-controls": "rbs-tool-panel",
+          tabIndex: selected ? 0 : -1,
+          disabled: state.busy,
+          onClick: () => selectToolTab(id),
+          onKeydown: (event) => {
+            const offsets = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 };
+            if (!Object.hasOwn(offsets, event.key)) return;
+            event.preventDefault();
+            selectToolTab(TOOL_TABS[offsets[event.key]].id);
+          },
+        }, [label]);
+      })
     );
     return createEl("div", { class: "rbs-config-list" }, [
       tabs,

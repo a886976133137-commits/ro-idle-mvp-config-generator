@@ -201,11 +201,27 @@ test("地圖掉落包含定時重生怪物", () => {
   assert.equal(uniqueDrops.size, 34);
 });
 
-test("怪物控制保留捲動位置並以 radio 設定逃跑", () => {
+test("怪物控制保留捲動位置並以 xp-btn 按鈕組設定逃生", () => {
   const source = readProjectFile("userscripts/ro-idle-batch-profile-sync.user.js");
   assert.match(source, /querySelectorAll\("\.rbs-body, \.rbs-scroll, \.rbs-table-scroll"\)/);
-  assert.match(source, /type: "radio",\s*name: `rbs-escape-/);
+  assert.match(source, /const ESCAPE_BTNS = \[/);
+  assert.match(source, /\["", "不逃"\],\s*\["sight", "見面逃"\],\s*\["attacked", "被打逃"\],\s*\["afterTarget", "打完再逃"\],/);
+  assert.match(source, /"aria-pressed": curEscape === v \? "true" : "false"/);
+  assert.doesNotMatch(source, /type: "radio",\s*name: `rbs-escape-/);
+  assert.doesNotMatch(source, /createEl\("th",[^)]*\["順序"\]\)/);
+  assert.doesNotMatch(source, /title: "提高優先順序"/);
   assert.doesNotMatch(source, /\["sight", "見面逃"\][\s\S]{0,250}createEl\("option"/);
+});
+
+test("清單選取無左側色條，分頁以 xp-btn 選中態呈現", () => {
+  const source = readProjectFile("userscripts/ro-idle-batch-profile-sync.user.js");
+  assert.doesNotMatch(source, /\.rbs-config-targets > \[aria-selected="true"\][^{]*\{[^}]*box-shadow:\s*inset 3px/);
+  assert.doesNotMatch(source, /\.rbs-leaf-list li\[role="option"\]\[aria-selected="true"\][^{]*\{[^}]*box-shadow:\s*inset 3px/);
+  assert.doesNotMatch(source, /\.rbs-tool-tabs > \[aria-selected="true"\][^{]*\{[^}]*border-bottom:\s*2px solid var\(--accent/);
+  assert.doesNotMatch(source, /\.rbs-batch-tabs > \[aria-selected="true"\][^{]*\{[^}]*border-bottom:\s*2px solid var\(--accent/);
+  assert.match(source, /"aria-pressed": String\(selected\)/);
+  assert.match(source, /class: "rbs-tool-tabs"/);
+  assert.match(source, /class: "rbs-batch-tabs"/);
 });
 
 test("捲動位置會在瀏覽器完成排版後再次還原", () => {
@@ -231,8 +247,8 @@ test("每次進入遊戲都會立即檢查已發布腳本版本", () => {
   assert.match(source, /https:\/\/mark09012003\.github\.io\/ro-idle-mvp-config-generator\/userscripts\/ro-idle-batch-profile-sync\.user\.js/);
   assert.match(source, /\$\{SCRIPT_UPDATE_URL\}\?check=\$\{Date\.now\(\)\}/);
   assert.match(source, /GM_info\?\.script\?\.version/);
-  assert.match(source, /const SCRIPT_VERSION = "4\.3\.7";/);
-  assert.match(source, /\/\/ @version\s+4\.3\.7/);
+  assert.match(source, /const SCRIPT_VERSION = "4\.3\.8";/);
+  assert.match(source, /\/\/ @version\s+4\.3\.8/);
   assert.match(source, /if \(document\.body\) mount\(\);/);
 });
 
@@ -375,6 +391,7 @@ test("主視窗以非 xp-btn 清單選擇配置，右側只呈現所選工具分
   assert.deepEqual(tabs().map((node) => node.children[0]), ["掉落物管理", "怪物控制"]);
   assert.ok(editor.targets().every((node) => !node.className?.includes("xp-btn")));
   assert.equal(tabs()[0]["aria-selected"], "true");
+  assert.equal(tabs()[0]["aria-pressed"], "true");
   assert.equal(panel()["aria-labelledby"], "rbs-tab-loot");
   assert.ok(nodes().some((node) => node.children[0] === "套用到目前角色"));
   assert.ok(!nodes().some((node) => /rbs-config-(group|advanced)/.test(node.className || "")));
@@ -382,7 +399,9 @@ test("主視窗以非 xp-btn 清單選擇配置，右側只呈現所選工具分
 
   tabs()[1].click();
   assert.equal(tabs()[0]["aria-selected"], "false");
+  assert.equal(tabs()[0]["aria-pressed"], "false");
   assert.equal(tabs()[1]["aria-selected"], "true");
+  assert.equal(tabs()[1]["aria-pressed"], "true");
   assert.equal(panel()["aria-labelledby"], "rbs-tab-monsters");
   assert.equal(nodes().filter((node) => node.role === "tabpanel").length, 1);
 
@@ -393,10 +412,12 @@ test("主視窗以非 xp-btn 清單選擇配置，右側只呈現所選工具分
   const batchTabs = () => nodes().filter((node) => node.role === "tab" && String(node.id || "").startsWith("rbs-batch-tab-"));
   assert.deepEqual(batchTabs().map((node) => node.children[0]), ["編輯區塊", "批次套用"]);
   assert.equal(batchTabs()[0]["aria-selected"], "true");
+  assert.equal(batchTabs()[0]["aria-pressed"], "true");
   assert.ok(nodes().some((node) => node.children[0] === "選擇區塊"));
   assert.ok(nodes().some((node) => /rbs-config-(object|array|row|advanced)/.test(node.className || "")));
   batchTabs()[1].click();
   assert.equal(batchTabs()[1]["aria-selected"], "true");
+  assert.equal(batchTabs()[1]["aria-pressed"], "true");
   assert.ok(nodes().some((node) => String(node.children[0] || "").startsWith("1. 要覆寫的區塊")));
   assert.ok(!nodes().some((node) => node.children[0] === "選擇區塊"));
   nodes().find((node) => node.children[0] === "返回設定").click();
