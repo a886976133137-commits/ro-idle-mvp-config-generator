@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置 — 配置強化助手（完整設定介面）
 // @namespace    https://github.com/mark09012003/ro-idle-mvp-config-generator
-// @version      4.3.8
+// @version      4.3.9
 // @description  使用 ro-idle.app 原生介面樣式，提供掉落物管理、怪物控制，以及可編輯各區塊設定的配置視窗。
 // @author       mark09012003
 // @license      MIT
@@ -23,7 +23,7 @@
   const STYLE_ID = "ro-batch-sync-style";
   const BACKDROP_ID = "ro-batch-sync-backdrop";
   const UPDATE_NOTICE_ID = "ro-batch-sync-update-notice";
-  const SCRIPT_VERSION = "4.3.8";
+  const SCRIPT_VERSION = "4.3.9";
   const SCRIPT_UPDATE_URL = "https://mark09012003.github.io/ro-idle-mvp-config-generator/userscripts/ro-idle-batch-profile-sync.user.js";
   const BACKUP_KEY_PREFIX = "ro-idle:batch-sync:backup:";
   const CATALOG_CACHE_KEY = "ro-idle:batch-sync:catalog:v3";
@@ -1257,11 +1257,14 @@
       #${BACKDROP_ID}[hidden] { display: none; }
       .rbs-win {
         width: min(1120px, 100%);
-        height: min(90vh, 840px);
+        box-sizing: border-box;
+        height: 100%;
+        max-height: 100%;
         display: flex;
         flex-direction: column;
       }
-      .rbs-batch-win { width: min(1040px, 100%); height: min(90vh, 840px); max-height: min(90vh, 840px); }
+      .rbs-batch-win { width: min(1040px, 100%); }
+      .rbs-win > :not(.rbs-body), .rbs-body > :first-child { flex-shrink: 0; }
       .rbs-batch-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--edge-mid); }
       .rbs-batch-tabs > .xp-btn[aria-selected="true"],
       .rbs-batch-tabs > .xp-btn[aria-pressed="true"] { font-weight: bold; }
@@ -1308,8 +1311,15 @@
       .rbs-between { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
       .rbs-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 8px; }
       @media (max-width: 680px) { .rbs-grid { grid-template-columns: 1fr; } }
-      .rbs-config-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 12px; align-items: start; }
-      .rbs-config-sidebar { position: sticky; top: 0; background: var(--face); }
+      .rbs-config-layout {
+        display: grid;
+        grid-template-columns: 190px minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+        gap: 12px;
+        flex: 1;
+        min-height: 0;
+      }
+      .rbs-config-sidebar { align-self: start; position: sticky; top: 0; background: var(--face); }
       .rbs-scroll.rbs-config-targets {
         max-height: min(36vh, 290px);
         margin: 0 0 6px;
@@ -1333,10 +1343,23 @@
       .rbs-tool-tabs > .xp-btn[aria-selected="true"],
       .rbs-tool-tabs > .xp-btn[aria-pressed="true"] { font-weight: bold; }
       @media (max-width: 680px) {
-        .rbs-config-layout { grid-template-columns: minmax(0, 1fr); }
+        .rbs-config-layout {
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: auto minmax(0, 1fr);
+        }
+        .rbs-scroll.rbs-config-targets { max-height: min(20dvh, 160px); }
         .rbs-config-sidebar { position: static; }
       }
-      .rbs-config-list { min-width: 0; display: flex; flex-direction: column; gap: 7px; }
+      .rbs-config-list, .rbs-table-panel {
+        min-width: 0;
+        min-height: 0;
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+      .rbs-config-list > :not(.rbs-config-list, .rbs-table-panel),
+      .rbs-table-panel > :not(.rbs-table-scroll) { flex-shrink: 0; }
       .rbs-config-group { min-width: 0; }
       .rbs-config-row { display: grid; grid-template-columns: minmax(120px, 0.8fr) minmax(220px, 2fr); align-items: start; gap: 7px; margin: 5px 0; }
       .rbs-config-row > label { padding-top: 4px; overflow-wrap: anywhere; }
@@ -1358,7 +1381,9 @@
         padding: 4px;
       }
       .rbs-table-scroll {
-        max-height: 310px;
+        flex: 1;
+        min-height: min(160px, 25dvh);
+        max-height: none;
         overflow: auto;
         padding: 0;
       }
@@ -2693,7 +2718,7 @@
       ]),
     ]);
 
-    return createEl("div", { style: "display: flex; flex-direction: column; gap: 8px;" }, [
+    return createEl("div", { class: "rbs-table-panel" }, [
       scopeBar,
       bulkBar,
       tableWrap,
@@ -2951,7 +2976,7 @@
       ]),
     ]);
 
-    return createEl("div", { style: "display: flex; flex-direction: column; gap: 8px;" }, [
+    return createEl("div", { class: "rbs-table-panel" }, [
       scopeBar,
       presetBar,
       tableWrap,

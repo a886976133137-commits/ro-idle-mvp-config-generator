@@ -247,8 +247,8 @@ test("每次進入遊戲都會立即檢查已發布腳本版本", () => {
   assert.match(source, /https:\/\/mark09012003\.github\.io\/ro-idle-mvp-config-generator\/userscripts\/ro-idle-batch-profile-sync\.user\.js/);
   assert.match(source, /\$\{SCRIPT_UPDATE_URL\}\?check=\$\{Date\.now\(\)\}/);
   assert.match(source, /GM_info\?\.script\?\.version/);
-  assert.match(source, /const SCRIPT_VERSION = "4\.3\.8";/);
-  assert.match(source, /\/\/ @version\s+4\.3\.8/);
+  assert.match(source, /const SCRIPT_VERSION = "4\.3\.9";/);
+  assert.match(source, /\/\/ @version\s+4\.3\.9/);
   assert.match(source, /if \(document\.body\) mount\(\);/);
 });
 
@@ -615,7 +615,10 @@ function createProfileEditorFixture() {
 
 test("主視窗使用固定高度，內容區可獨立捲動", () => {
   const source = readProjectFile("userscripts/ro-idle-batch-profile-sync.user.js");
-  assert.match(source, /\.rbs-win\s*\{[^}]*\sheight: min\(90vh, 840px\);/);
+  assert.match(source, /\.rbs-win\s*\{[^}]*\sheight: 100%;[^}]*flex-direction: column;/);
+  assert.match(source, /\.rbs-config-layout\s*\{[^}]*grid-template-rows: minmax\(0, 1fr\);[^}]*flex: 1;[^}]*min-height: 0;/);
+  assert.match(source, /\.rbs-config-list, \.rbs-table-panel\s*\{[^}]*min-height: 0;[^}]*flex: 1;/);
+  assert.match(source, /\.rbs-table-scroll\s*\{[^}]*flex: 1;[^}]*max-height: none;[^}]*overflow: auto;/);
   assert.match(source, /\.rbs-body\s*\{[^}]*overflow-y: auto;[^}]*min-height: 0;/);
 });
 
