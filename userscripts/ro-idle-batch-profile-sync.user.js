@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置 — 配置強化助手（完整設定介面）
 // @namespace    https://github.com/mark09012003/ro-idle-mvp-config-generator
-// @version      4.3.6
+// @version      4.3.7
 // @description  使用 ro-idle.app 原生介面樣式，提供掉落物管理、怪物控制，以及可編輯各區塊設定的配置視窗。
 // @author       mark09012003
 // @license      MIT
@@ -23,7 +23,7 @@
   const STYLE_ID = "ro-batch-sync-style";
   const BACKDROP_ID = "ro-batch-sync-backdrop";
   const UPDATE_NOTICE_ID = "ro-batch-sync-update-notice";
-  const SCRIPT_VERSION = "4.3.6";
+  const SCRIPT_VERSION = "4.3.7";
   const SCRIPT_UPDATE_URL = "https://mark09012003.github.io/ro-idle-mvp-config-generator/userscripts/ro-idle-batch-profile-sync.user.js";
   const BACKUP_KEY_PREFIX = "ro-idle:batch-sync:backup:";
   const CATALOG_CACHE_KEY = "ro-idle:batch-sync:catalog:v3";
@@ -1230,6 +1230,17 @@
     const style = document.createElement("style");
     style.id = STYLE_ID;
     style.textContent = `
+      .rbs-legend-link {
+        margin-left: 8px;
+        padding: 0 3px;
+        border: 0;
+        background: transparent;
+        color: var(--select, #4f72c4);
+        font-family: inherit;
+        cursor: pointer;
+        opacity: 0.85;
+      }
+      .rbs-legend-link:hover { opacity: 1; text-decoration: underline; }
       #${BACKDROP_ID} {
         position: fixed;
         inset: 0;
@@ -1536,7 +1547,7 @@
     }
   }
 
-  function openModal({ shortcut = "loot", preselectLeaves = null, triggerLabel = "" } = {}) {
+  function openModal({ shortcut = "loot", batchPanel = "edit", preselectLeaves = null, triggerLabel = "" } = {}) {
     if (state.busy) return;
     state.open = true;
     if (shortcut === "batch" && blockUnsavedConfig()) {
@@ -1545,7 +1556,7 @@
     }
     state.batchOpen = shortcut === "batch";
     if (state.batchOpen) {
-      state.batchPanel = "edit";
+      state.batchPanel = batchPanel;
       if (!LEAF_BY_ID.has(state.editLeafId)) state.editLeafId = LEAF_ITEMS[0]?.id || "";
     } else {
       state.toolTab = shortcut;
@@ -3557,17 +3568,51 @@
 
   function embedIntoGameDom() {
     const toolbar = findNativeApplyButton()?.parentElement;
-    if (!toolbar || toolbar.querySelector('[data-rbs-embed="toolbar"]')) return;
-    const resetBtn = [...toolbar.querySelectorAll("button.xp-btn")].find(
-      (button) => button.textContent?.trim() === "還原"
-    );
-    if (!resetBtn) return;
-    resetBtn.insertAdjacentElement("afterend", createEl("button", {
-      type: "button",
-      class: "xp-btn",
-      "data-rbs-embed": "toolbar",
-      onClick: () => openModal(),
-    }, ["掛機配置強化助手…"]));
+    if (toolbar && !toolbar.querySelector('[data-rbs-embed="toolbar"]')) {
+      const resetBtn = [...toolbar.querySelectorAll("button.xp-btn")].find(
+        (button) => button.textContent?.trim() === "還原"
+      );
+      if (resetBtn) {
+        resetBtn.insertAdjacentElement("afterend", createEl("button", {
+          type: "button",
+          class: "xp-btn",
+          "data-rbs-embed": "toolbar",
+          onClick: () => openModal(),
+        }, ["掛機配置強化助手…"]));
+      }
+    }
+
+    for (const legend of document.querySelectorAll("fieldset.xp-group > legend.legend")) {
+      if (legend.querySelector('[data-rbs-embed="section"]')) continue;
+      const entry = resolveLegendEntry(legend.textContent);
+      if (!entry) continue;
+      const cleanTitle = String(legend.textContent || "").replace(/^[▶▼]\s*/, "").trim();
+      if (entry.quickTab === "loot") {
+        legend.appendChild(createEl("button", {
+          type: "button",
+          class: "rbs-legend-link",
+          "data-rbs-embed": "section-quick",
+          onClick: (event) => { event.preventDefault(); event.stopPropagation(); openModal({ shortcut: "loot" }); },
+        }, ["[強化掉落物管理]"]));
+      } else if (entry.quickTab === "monsters") {
+        legend.appendChild(createEl("button", {
+          type: "button",
+          class: "rbs-legend-link",
+          "data-rbs-embed": "section-quick",
+          onClick: (event) => { event.preventDefault(); event.stopPropagation(); openModal({ shortcut: "monsters" }); },
+        }, ["[強化怪物控制]"]));
+      }
+      legend.appendChild(createEl("button", {
+        type: "button",
+        class: "rbs-legend-link",
+        "data-rbs-embed": "section",
+        onClick: (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          openModal({ shortcut: "batch", batchPanel: "batch", preselectLeaves: entry.leaves, triggerLabel: cleanTitle });
+        },
+      }, ["[套用到其他配置]"]));
+    }
   }
 
   let rafPending = false;

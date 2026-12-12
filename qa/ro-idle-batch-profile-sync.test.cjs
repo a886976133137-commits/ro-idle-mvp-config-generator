@@ -231,8 +231,8 @@ test("每次進入遊戲都會立即檢查已發布腳本版本", () => {
   assert.match(source, /https:\/\/mark09012003\.github\.io\/ro-idle-mvp-config-generator\/userscripts\/ro-idle-batch-profile-sync\.user\.js/);
   assert.match(source, /\$\{SCRIPT_UPDATE_URL\}\?check=\$\{Date\.now\(\)\}/);
   assert.match(source, /GM_info\?\.script\?\.version/);
-  assert.match(source, /const SCRIPT_VERSION = "4\.3\.6";/);
-  assert.match(source, /\/\/ @version\s+4\.3\.6/);
+  assert.match(source, /const SCRIPT_VERSION = "4\.3\.7";/);
+  assert.match(source, /\/\/ @version\s+4\.3\.7/);
   assert.match(source, /if \(document\.body\) mount\(\);/);
 });
 
@@ -501,6 +501,15 @@ function createProfileEditorFixture() {
     replaceChildren(root) { this.root = root; },
   };
   const attachedEntries = [];
+  const legends = [{
+    textContent: "藥水與補給",
+    children: [],
+    querySelector(selector) {
+      const value = selector.match(/data-rbs-embed="([^"]+)"/)?.[1];
+      return this.children.find((child) => child.attributes?.["data-rbs-embed"] === value) || null;
+    },
+    appendChild(child) { this.children.push(child); },
+  }];
   const toolbar = {
     querySelector: () => attachedEntries[0],
     querySelectorAll: () => toolbarButtons,
@@ -513,12 +522,14 @@ function createProfileEditorFixture() {
   const toolbarButtons = [apply];
   const editor = require("node:vm").runInNewContext(source.replace(
     /  if \(document\.body\) mount\(\);\s+else window\.addEventListener[^\n]+/,
-    '  backdropEl = fixtureBackdrop; return { state, renderModal, renderFullConfigEditor, embedIntoGameDom, fetchCharacterSnapshot, loadFullConfigTarget, setFullConfigDraftPath };'
+    '  backdropEl = fixtureBackdrop; return { state, renderModal, renderFullConfigEditor, embedIntoGameDom, openModal, fetchCharacterSnapshot, loadFullConfigTarget, setFullConfigDraftPath };'
   ), {
     fixtureBackdrop,
     requestAnimationFrame() {},
     document: {
-      querySelectorAll: (selector) => selector === "button.xp-btn" ? toolbarButtons : [],
+      querySelectorAll: (selector) => selector === "button.xp-btn"
+        ? toolbarButtons
+        : selector === "fieldset.xp-group > legend.legend" ? legends : [],
       createElement: (tag) => ({
         tag,
         tabIndex: -1,
@@ -528,7 +539,12 @@ function createProfileEditorFixture() {
         querySelectorAll: () => [],
         append(child) { this.children.push(child); },
         get list() { return tag === "input" ? this.listId : undefined; },
-        setAttribute(name, value) { this[name === "list" ? "listId" : name] = value; },
+        attributes: {},
+        setAttribute(name, value) {
+          if (name === "list") this.listId = value;
+          else this[name] = value;
+          this.attributes[name] = value;
+        },
         addEventListener(name, handler) { this[name] = handler; },
       }),
       createTextNode: (text) => text,
@@ -561,7 +577,7 @@ function createProfileEditorFixture() {
   const button = (label) => [...targets(), ...sidebar().children[2].children]
     .find((node) => node.children[0] === label);
   return {
-    ...editor, commands, alerts, targets, button, attachedEntries, toolbarButtons, reset,
+    ...editor, commands, alerts, targets, button, attachedEntries, toolbarButtons, reset, legends,
     render() {
       editor.state.open = true;
       editor.renderModal();
@@ -607,7 +623,32 @@ test("助手入口只在還原旁插入一次", () => {
   assert.equal(position, "afterend");
   assert.equal(entry.children[0], "掛機配置強化助手…");
   const source = readProjectFile("userscripts/ro-idle-batch-profile-sync.user.js");
-  assert.doesNotMatch(source, /rbs-legend-link|\[強化掉落物管理\]|\[強化怪物控制\]|\[套用到其他配置\]|"data-rbs-embed": "profilebar"/);
+  assert.match(source, /"data-rbs-embed": "toolbar"/);
+  assert.doesNotMatch(source, /"data-rbs-embed": "profilebar"/);
+});
+
+test("原生區塊標題提供批次套用連結並預選該區塊", () => {
+  const editor = createProfileEditorFixture();
+  editor.embedIntoGameDom();
+  const links = editor.legends[0].children;
+  assert.equal(links.length, 1);
+  editor.embedIntoGameDom();
+  assert.equal(links.length, 1);
+  assert.equal(links[0].children[0], "[套用到其他配置]");
+  assert.equal(links[0].className, "rbs-legend-link");
+
+  let prevented = false;
+  let stopped = false;
+  links[0].click({ preventDefault() { prevented = true; }, stopPropagation() { stopped = true; } });
+  assert.equal(prevented, true);
+  assert.equal(stopped, true);
+  assert.equal(editor.state.batchOpen, true);
+  assert.equal(editor.state.batchPanel, "batch");
+  assert.deepEqual(Array.from(editor.state.selectedLeaves), [
+    "recovery.hpPotion", "recovery.spPotion", "recovery.buffPotion", "recovery.cureItems",
+    "recovery.recovery", "items.restock", "items.townBuy",
+  ]);
+  assert.equal(editor.state.triggerLabel, "藥水與補給");
 });
 
 test("配置清單排序，點選只切換編輯目標，啟用只送 profileApply", async () => {
