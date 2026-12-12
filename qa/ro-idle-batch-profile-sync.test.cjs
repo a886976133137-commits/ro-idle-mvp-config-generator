@@ -255,8 +255,8 @@ test("每次進入遊戲都會立即檢查已發布腳本版本", () => {
   assert.match(source, /https:\/\/mark09012003\.github\.io\/ro-idle-mvp-config-generator\/userscripts\/ro-idle-batch-profile-sync\.user\.js/);
   assert.match(source, /\$\{SCRIPT_UPDATE_URL\}\?check=\$\{Date\.now\(\)\}/);
   assert.match(source, /GM_info\?\.script\?\.version/);
-  assert.match(source, /const SCRIPT_VERSION = "4\.3\.11";/);
-  assert.match(source, /\/\/ @version\s+4\.3\.11/);
+  assert.match(source, /const SCRIPT_VERSION = "4\.3\.12";/);
+  assert.match(source, /\/\/ @version\s+4\.3\.12/);
   assert.match(source, /if \(document\.body\) mount\(\);/);
 });
 
@@ -882,8 +882,10 @@ test("巡迴分頁可編輯 mapRotation 並經儲存套用寫入草稿", async (
   find((node) => node.id === "rbs-tab-rotation").click();
   assert.equal(editor.state.toolTab, "rotation");
   assert.ok(find((node) => node.tag === "label" && node.children[1] === "啟用地圖輪替"));
-  assert.ok(find((node) => node.children[0] === "巡迴各圖全設必撿"));
   assert.ok(find((node) => node.children[0] === "套用到全部站點"));
+  assert.ok(find((node) => node.children[0] === "加入"));
+  assert.equal(find((node) => node.children[0] === "巡迴各圖全設必撿"), undefined);
+  assert.equal(find((node) => node.tag === "label" && String(node.children[1] || "").includes("打倒 MVP")), undefined);
   assert.doesNotMatch(
     readProjectFile("userscripts/ro-idle-batch-profile-sync.user.js"),
     /三種模式\.zip|JSON 下載/
@@ -895,8 +897,6 @@ test("巡迴分頁可編輯 mapRotation 並經儲存套用寫入草稿", async (
       { mapId: "pay_fild01", minutes: 10 },
       { mapId: "gef_fild00", minutes: 15 },
     ],
-    leaveAfterMvp: true,
-    skipMvpDown: true,
   };
   syncLockMapFromRotation(editor.state.toolDraft);
   assert.equal(editor.state.toolDraft.lockMap, "pay_fild01");
@@ -908,8 +908,6 @@ test("巡迴分頁可編輯 mapRotation 並經儲存套用寫入草稿", async (
       { mapId: "pay_fild01", minutes: 10 },
       { mapId: "gef_fild00", minutes: 15 },
     ],
-    leaveAfterMvp: true,
-    skipMvpDown: true,
   });
   assert.equal(editor.commands[0].config.lockMap, "pay_fild01");
 });

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置 — 配置強化助手（完整設定介面）
 // @namespace    https://github.com/mark09012003/ro-idle-mvp-config-generator
-// @version      4.3.11
-// @description  使用 ro-idle.app 原生介面樣式，提供掉落物管理、怪物控制、簡易地圖巡迴，以及可編輯各區塊設定的配置視窗。
+// @version      4.3.12
+// @description  使用 ro-idle.app 原生介面樣式，提供掉落物管理、怪物控制、簡易地圖巡迴（選圖／停留），以及可編輯各區塊設定的配置視窗。
 // @author       mark09012003
 // @license      MIT
 // @homepageURL  https://github.com/mark09012003/ro-idle-mvp-config-generator
@@ -23,7 +23,7 @@
   const STYLE_ID = "ro-batch-sync-style";
   const BACKDROP_ID = "ro-batch-sync-backdrop";
   const UPDATE_NOTICE_ID = "ro-batch-sync-update-notice";
-  const SCRIPT_VERSION = "4.3.11";
+  const SCRIPT_VERSION = "4.3.12";
   const ROTATION_MAX_MAPS = 12;
   const SCRIPT_UPDATE_URL = "https://mark09012003.github.io/ro-idle-mvp-config-generator/userscripts/ro-idle-batch-profile-sync.user.js";
   const BACKUP_KEY_PREFIX = "ro-idle:batch-sync:backup:";
@@ -3104,7 +3104,7 @@
     };
 
     const optionsBar = createEl("fieldset", { class: "xp-group" }, [
-      createEl("legend", { class: "legend" }, ["官方地圖輪替（mapRotation）"]),
+      createEl("legend", { class: "legend" }, ["官方地圖輪替（選圖／停留）"]),
       createEl("div", { class: "rbs-row", style: "margin-bottom: 5px;" }, [
         createEl("label", { class: "rbs-check" }, [
           createEl("input", {
@@ -3117,7 +3117,7 @@
         ]),
         createEl("span", { class: "rbs-dim" }, [`${rotation.maps.length}／${ROTATION_MAX_MAPS} 站`]),
       ]),
-      createEl("div", { class: "rbs-row", style: "margin-bottom: 5px;" }, [
+      createEl("div", { class: "rbs-row" }, [
         createEl("label", { class: "rbs-check" }, [
           "預設每站停留",
           createEl("input", {
@@ -3143,92 +3143,6 @@
           onClick: applyMinutesAll,
         }, ["套用到全部站點"]),
       ]),
-      createEl("div", { class: "rbs-row" }, [
-        createEl("label", { class: "rbs-check" }, [
-          createEl("input", {
-            type: "checkbox",
-            checked: Boolean(rotation.leaveAfterMvp),
-            disabled: state.busy,
-            onChange: (e) => {
-              rotation.leaveAfterMvp = e.target.checked;
-              touch();
-            },
-          }),
-          "打倒 MVP 就換下一張",
-        ]),
-        createEl("label", { class: "rbs-check" }, [
-          createEl("input", {
-            type: "checkbox",
-            checked: Boolean(rotation.stayForMvp),
-            disabled: state.busy,
-            onChange: (e) => {
-              rotation.stayForMvp = e.target.checked;
-              if (rotation.stayForMvp && !rotation.stayForMvpMin) rotation.stayForMvpMin = 10;
-              touch();
-            },
-          }),
-          "MVP 還活著就留下來打，最多再等",
-          createEl("input", {
-            type: "number",
-            class: "xp-input",
-            style: "width: 64px; margin: 0 4px;",
-            min: 1,
-            max: 120,
-            step: 1,
-            value: Number.isInteger(rotation.stayForMvpMin) ? rotation.stayForMvpMin : 10,
-            disabled: state.busy || !rotation.stayForMvp,
-            onChange: (e) => {
-              const n = Math.round(Number(e.target.value));
-              rotation.stayForMvpMin = Number.isFinite(n) ? Math.max(1, Math.min(120, n)) : 10;
-              touch();
-            },
-          }),
-          "分鐘",
-        ]),
-        createEl("label", { class: "rbs-check" }, [
-          createEl("input", {
-            type: "checkbox",
-            checked: Boolean(rotation.skipMvpDown),
-            disabled: state.busy,
-            onChange: (e) => {
-              rotation.skipMvpDown = e.target.checked;
-              touch();
-            },
-          }),
-          "MVP 還在重生的地圖直接跳過",
-        ]),
-      ]),
-      createEl("div", { class: "rbs-row", style: "margin-top: 5px;" }, [
-        createEl("label", { class: "rbs-check" }, [
-          createEl("input", {
-            type: "checkbox",
-            checked: rotation.bossWait !== false,
-            disabled: state.busy,
-            onChange: (e) => {
-              rotation.bossWait = e.target.checked;
-              if (rotation.bossWait && rotation.bossWaitMin == null) rotation.bossWaitMin = 10;
-              touch();
-            },
-          }),
-          "時間到了還在打 MVP，等打完再換，最多再等",
-          createEl("input", {
-            type: "number",
-            class: "xp-input",
-            style: "width: 64px; margin: 0 4px;",
-            min: 0,
-            max: 60,
-            step: 1,
-            value: Number.isInteger(rotation.bossWaitMin) ? rotation.bossWaitMin : 10,
-            disabled: state.busy || rotation.bossWait === false,
-            onChange: (e) => {
-              const n = Math.round(Number(e.target.value));
-              rotation.bossWaitMin = Number.isFinite(n) ? Math.max(0, Math.min(60, n)) : 10;
-              touch();
-            },
-          }),
-          "分鐘",
-        ]),
-      ]),
     ]);
 
     const addBar = createEl("div", { class: "xp-sunken rbs-between", style: "padding: 5px 8px;" }, [
@@ -3253,14 +3167,6 @@
           disabled: state.busy || !addCandidates.length || rotation.maps.length >= ROTATION_MAX_MAPS,
           onClick: addMap,
         }, ["加入"]),
-      ]),
-      createEl("div", { class: "rbs-btn-group" }, [
-        createEl("button", {
-          type: "button",
-          class: "xp-btn small",
-          disabled: state.busy || !rotation.enabled || !rotation.maps.length,
-          onClick: runRotationRarePickupByMap,
-        }, ["巡迴各圖全設必撿"]),
       ]),
     ]);
 
