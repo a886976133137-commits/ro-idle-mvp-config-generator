@@ -19,6 +19,8 @@ const {
   getRotationMapIds,
   syncLockMapFromRotation,
   ROTATION_MAX_MAPS,
+  getRotationSegments,
+  buildRotationChain,
   SECTION_DEFS,
   FULL_CONFIG_SCHEMA,
   fullConfigDefault,
@@ -255,8 +257,11 @@ test("每次進入遊戲都會立即檢查已發布腳本版本", () => {
   assert.match(source, /https:\/\/mark09012003\.github\.io\/ro-idle-mvp-config-generator\/userscripts\/ro-idle-batch-profile-sync\.user\.js/);
   assert.match(source, /\$\{SCRIPT_UPDATE_URL\}\?check=\$\{Date\.now\(\)\}/);
   assert.match(source, /GM_info\?\.script\?\.version/);
-  assert.match(source, /const SCRIPT_VERSION = "4\.3\.12";/);
-  assert.match(source, /\/\/ @version\s+4\.3\.12/);
+  assert.equal(
+    source.match(/const SCRIPT_VERSION = "(\d+\.\d+\.\d+)";/)?.[1],
+    source.match(/^\/\/ @version\s+(\d+\.\d+\.\d+)$/m)?.[1]
+  );
+  assert.match(source, /^\/\/ @version\s+\d+\.\d+\.\d+$/m);
   assert.match(source, /if \(document\.body\) mount\(\);/);
 });
 
@@ -865,7 +870,7 @@ test("巡迴分頁可編輯 mapRotation 並經儲存套用寫入草稿", async (
   await editor.load();
   editor.state.catalog = {
     mapsById: new Map([
-      ["pay_fild01", { id: "pay_fild01", name: "斐揚南部", monsterIds: [] }],
+      ["pay_fild01", { id: "pay_fild01", name: "斐揚南部", monsterIds: [45] }],
       ["gef_fild00", { id: "gef_fild00", name: "吉芬原野", monsterIds: [] }],
       ["moc_fild01", { id: "moc_fild01", name: "蘇克拉特沙漠", monsterIds: [] }],
     ]),
@@ -874,7 +879,7 @@ test("巡迴分頁可編輯 mapRotation 並經儲存套用寫入草稿", async (
       { id: "gef_fild00", name: "吉芬原野", monsterIds: [] },
       { id: "moc_fild01", name: "蘇克拉特沙漠", monsterIds: [] },
     ],
-    monstersById: new Map(),
+    monstersById: new Map([[45, { id: 45, name: "測試怪物", boss: 0 }]]),
     itemsById: new Map(),
     itemsList: [],
   };
@@ -900,7 +905,10 @@ test("巡迴分頁可編輯 mapRotation 並經儲存套用寫入草稿", async (
   };
   syncLockMapFromRotation(editor.state.toolDraft);
   assert.equal(editor.state.toolDraft.lockMap, "pay_fild01");
+  find((node) => node.tag === "label" && node.children[1] === "測試怪物")
+    .children[0].change({ target: { checked: true } });
   await find((node) => node.children[0] === "套用到目前角色").click();
+  assert.equal(editor.commands.length, 1);
   assert.equal(editor.commands[0].type, "updateConfig");
   assert.deepEqual(editor.commands[0].config.mapRotation, {
     enabled: true,
@@ -910,6 +918,79 @@ test("巡迴分頁可編輯 mapRotation 並經儲存套用寫入草稿", async (
     ],
   });
   assert.equal(editor.commands[0].config.lockMap, "pay_fild01");
+  assert.deepEqual(editor.commands[0].config.mapOverrides, [
+    { maps: ["pay_fild01"], targets: { whitelist: [45] } },
+  ]);
+});
+
+test("串接配置預留交接站，重試可沿用已儲存的同名段落", () => {
+  const maps = Array.from({ length: 13 }, (_, i) => ({ mapId: `m${i}`, minutes: i + 1 }));
+  const config = {
+    mapRotation: { enabled: true, maps },
+    mapOverrides: [{ maps: ["m0", "m11", "m12"], lootPriority: { items: [7] } }],
+    macros: [{ name: "補給", steps: [{ do: "stop" }] }],
+  };
+  const targets = new Map([["m11", [12]]]);
+  assert.equal(getRotationSegments(maps.slice(0, 12)).length, 1);
+  const [first, second, apply] = buildRotationChain(config, targets, []);
+  assert.deepEqual(first.config.mapRotation.maps, maps.slice(0, 12));
+  assert.deepEqual(second.config.mapRotation.maps, [...maps.slice(11), { mapId: "m0", minutes: 5 }]);
+  assert.equal(first.config.lockMap, "m0");
+  assert.equal(second.config.lockMap, "m11");
+  assert.deepEqual(first.config.macros[0].cond, { maps: ["m11"] });
+  assert.deepEqual(first.config.macros[0].steps, [{ do: "profile", name: second.name }]);
+  assert.deepEqual(second.config.macros[0].steps, [{ do: "profile", name: first.name }]);
+  assert.deepEqual(second.config.macros[1], config.macros[0]);
+  for (const command of [first, second]) {
+    const override = command.config.mapOverrides.find(({ maps }) => maps.includes("m11"));
+    assert.deepEqual(override, { maps: ["m11"], lootPriority: { items: [7] }, targets: { whitelist: [12] } });
+  }
+  assert.equal(config.mapOverrides.length, 1);
+  assert.deepEqual(apply, { type: "profileApply", name: first.name });
+  assert.deepEqual(buildRotationChain(config, targets, [first]), [second, apply]);
+  assert.notEqual(buildRotationChain(config, targets, [{ name: first.name, config: {} }])[0].name, first.name);
+  const full = Array.from({ length: 9 }, (_, index) => ({ name: String(index), config: {} }));
+  assert.throws(() => buildRotationChain(config, targets, full), /需要 2 個空配置欄位/);
+});
+
+test("巡迴分頁可篩選 MVP／BOSS、勾怪、排序並儲存啟用多段巡迴", async () => {
+  const editor = createProfileEditorFixture();
+  await editor.load();
+  const mapsList = Array.from({ length: 13 }, (_, i) => ({
+    id: `map${i}`, name: `地圖 ${i}`, monsterIds: [i + 1],
+  }));
+  editor.state.catalog = {
+    mapsList,
+    mapsById: new Map(mapsList.map((map) => [map.id, map])),
+    monstersById: new Map(mapsList.map((_, i) => [
+      i + 1, { id: i + 1, name: `怪物 ${i}`, boss: i === 0 ? 2 : i === 1 ? 1 : 0 },
+    ])),
+  };
+  const find = (predicate) => flattenNodes(editor.render()).find(predicate);
+  const button = (label) => find((node) => node.tag === "button" && node.children[0] === label);
+  find((node) => node.id === "rbs-tab-rotation").click();
+  const filter = () => find((node) => node["aria-label"] === "依出沒怪物篩選地圖");
+  filter().change({ target: { value: "2" } });
+  button("加入").click();
+  filter().change({ target: { value: "1" } });
+  button("加入").click();
+  assert.deepEqual(JSON.parse(JSON.stringify(getRotationMapIds(editor.state.toolDraft))), ["map0", "map1"]);
+  filter().change({ target: { value: "all" } });
+  for (let i = 2; i < mapsList.length; i++) button("加入").click();
+  find((node) => node.children[0] === "▲" && !node.disabled).click();
+  find((node) => node.tag === "label" && node.children[1] === "怪物 0（MVP）")
+    .children[0].change({ target: { checked: true } });
+  find((node) => node.tag === "label" && node.children[1] === "啟用地圖輪替")
+    .children[0].change({ target: { checked: true } });
+  assert.ok(find((node) => node.children[0] === "第 2／2 段"));
+  await button("儲存並啟用串接巡迴").click();
+  const [first, second, apply] = editor.commands;
+  assert.deepEqual(editor.commands.map(({ type }) => type), ["profileSave", "profileSave", "profileApply"]);
+  assert.equal(first.config.lockMap, "map1");
+  assert.deepEqual(first.config.mapOverrides, [{ maps: ["map0"], targets: { whitelist: [1] } }]);
+  assert.equal(second.config.mapRotation.maps[0].mapId, first.config.mapRotation.maps.at(-1).mapId);
+  assert.equal(apply.name, first.name);
+  assert.equal(editor.state.snapshot.activeProfile, first.name);
 });
 
 test("原生地圖輪替區塊提供巡迴快捷入口", () => {

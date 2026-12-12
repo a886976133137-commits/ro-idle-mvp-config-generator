@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置 — 配置強化助手（完整設定介面）
 // @namespace    https://github.com/mark09012003/ro-idle-mvp-config-generator
-// @version      4.3.12
-// @description  使用 ro-idle.app 原生介面樣式，提供掉落物管理、怪物控制、簡易地圖巡迴（選圖／停留），以及可編輯各區塊設定的配置視窗。
+// @version      4.4.0
+// @description  使用 ro-idle.app 原生介面樣式，提供掉落物管理、怪物控制、MVP／BOSS 巡迴與多配置串接，以及可編輯各區塊設定的配置視窗。
 // @author       mark09012003
 // @license      MIT
 // @homepageURL  https://github.com/mark09012003/ro-idle-mvp-config-generator
@@ -23,8 +23,10 @@
   const STYLE_ID = "ro-batch-sync-style";
   const BACKDROP_ID = "ro-batch-sync-backdrop";
   const UPDATE_NOTICE_ID = "ro-batch-sync-update-notice";
-  const SCRIPT_VERSION = "4.3.12";
+  const SCRIPT_VERSION = "4.4.0";
   const ROTATION_MAX_MAPS = 12;
+  const ROTATION_CHAIN_CAPACITY = ROTATION_MAX_MAPS - 1;
+  const PROFILE_MAX_COUNT = 10;
   const SCRIPT_UPDATE_URL = "https://mark09012003.github.io/ro-idle-mvp-config-generator/userscripts/ro-idle-batch-profile-sync.user.js";
   const BACKUP_KEY_PREFIX = "ro-idle:batch-sync:backup:";
   const CATALOG_CACHE_KEY = "ro-idle:batch-sync:catalog:v3";
@@ -682,7 +684,10 @@
       const hasPrio = Boolean(o.lootPriority && (o.lootPriority.rare || o.lootPriority.items?.length));
       const hasRare = Array.isArray(o.rarePickup) && o.rarePickup.length > 0;
       const hasMob = Array.isArray(o.monsterRules) && o.monsterRules.length > 0;
-      return hasLoot || hasPrio || hasRare || hasMob;
+      const hasOtherSettings = Object.keys(o).some((key) =>
+        !["maps", "lootFilter", "lootPriority", "rarePickup", "monsterRules"].includes(key)
+      );
+      return hasLoot || hasPrio || hasRare || hasMob || hasOtherSettings;
     });
     if (!config.mapOverrides.length) delete config.mapOverrides;
   }
@@ -1560,6 +1565,8 @@
     // Rotation shortcut
     rotationDefaultMinutes: 10,
     rotationAddMapId: "",
+    rotationBossFilter: "all",
+    rotationTargetEdits: new Map(),
     // Save targets for loot and monster shortcuts
     saveTargetProfiles: new Set(),
     statusText: "準備就緒。",
@@ -1746,6 +1753,89 @@
     if (cfg?.mapRotation?.enabled && firstId) cfg.lockMap = firstId;
   }
 
+  function getRotationSegments(maps) {
+    if (maps.length <= ROTATION_MAX_MAPS) return [maps];
+    const segments = [];
+    for (let start = 0; start < maps.length; start += ROTATION_CHAIN_CAPACITY) {
+      segments.push(maps.slice(start, start + ROTATION_CHAIN_CAPACITY));
+    }
+    return segments;
+  }
+
+  function applyRotationTargets(config, maps, targetEdits) {
+    for (const { mapId } of maps) {
+      if (!targetEdits.has(mapId)) continue;
+      const override = ensureSingleMapOverride(config, mapId);
+      override.targets = { ...override.targets, whitelist: [...targetEdits.get(mapId)] };
+      if (Array.isArray(override.targets.blacklist)) {
+        override.targets.blacklist = override.targets.blacklist.filter((id) => !override.targets.whitelist.includes(id));
+      }
+    }
+  }
+
+  function buildRotationChain(draft, targetEdits, profiles) {
+    const maps = draft.mapRotation.maps.map((row) => normalizeRotationMapEntry(row));
+    const routeIds = new Set(maps.map(({ mapId }) => mapId));
+    if (routeIds.has("") || routeIds.size !== maps.length) throw new Error("巡迴地圖必須有效且不可重複。");
+    const segments = getRotationSegments(maps);
+    if (segments.length < 2 || !draft.mapRotation.enabled) throw new Error("請啟用超過 12 站的地圖輪替。");
+    if (segments.length > PROFILE_MAX_COUNT) throw new Error("巡迴最多可串接 10 份配置（110 站）。");
+
+    const configs = segments.map((segment, index) => {
+      const handoff = segments[(index + 1) % segments.length][0];
+      const config = cloneJson(draft);
+      const rows = [...segment, { ...handoff, minutes: Math.max(5, handoff.minutes) }];
+      config.mapRotation.maps = rows;
+      config.lockMap = segment[0].mapId;
+      const segmentIds = new Set(rows.map(({ mapId }) => mapId));
+      if (Array.isArray(config.mapOverrides)) {
+        config.mapOverrides = config.mapOverrides
+          .map((override) => ({
+            ...override,
+            maps: (override.maps || []).filter((id) => !routeIds.has(id) || segmentIds.has(id)),
+          }))
+          .filter((override) => override.maps.length);
+      }
+      applyRotationTargets(config, rows, targetEdits);
+      // Replace assistant handoffs if a previous segment is used as the base.
+      config.macros = (config.macros || []).filter(({ name, steps }) =>
+        !(name?.startsWith("助手輪替交接_") && steps?.length === 1 && steps[0].do === "profile")
+      );
+      if (config.macros.length >= 10) throw new Error("每份配置最多 10 條巨集，請保留一格供輪替交接。");
+      delete config.profileSwitch;
+      return config;
+    });
+
+    const existing = new Map(profiles.map(({ name, config }) => [name, config]));
+    for (let routeNumber = 1; ; routeNumber += 1) {
+      const names = configs.map((_, index) => `巡迴${routeNumber}-${index + 1}`);
+      const commands = configs.map((config, index) => {
+        const nextName = names[(index + 1) % names.length];
+        const handoff = config.mapRotation.maps.at(-1);
+        return {
+          type: "profileSave",
+          name: names[index],
+          config: {
+            ...config,
+            macros: [{
+              name: `助手輪替交接_${nextName}`,
+              cooldownSec: 5,
+              cond: { maps: [handoff.mapId] },
+              steps: [{ do: "profile", name: nextName }],
+            }, ...config.macros],
+          },
+        };
+      });
+      if (commands.some(({ name, config }) => existing.has(name)
+        && stableStringify(existing.get(name)) !== stableStringify(config))) continue;
+      const saves = commands.filter(({ name }) => !existing.has(name));
+      if (existing.size + saves.length > PROFILE_MAX_COUNT) {
+        throw new Error(`需要 ${saves.length} 個空配置欄位，目前剩 ${Math.max(0, PROFILE_MAX_COUNT - existing.size)} 個。`);
+      }
+      return [...saves, { type: "profileApply", name: names[0] }];
+    }
+  }
+
   function runRotationRarePickupByMap() {
     const cfg = state.toolDraft;
     if (!cfg) return setStatus("尚無角色設定資料。", "err");
@@ -1778,7 +1868,7 @@
   // Save Actions (Live Character + Multi-Profile Sync)
   // =========================================================================
 
-  async function saveDraftToCurrentAndProfiles(leafIdsForProfiles) {
+  async function saveDraftToCurrentAndProfiles(leafIdsForProfiles, draft = state.draftConfig) {
     if (state.busy || !state.draftConfig || !state.charId) return;
     state.busy = true;
     renderModal();
@@ -1786,7 +1876,7 @@
       setStatus("正在套用到目前角色…");
       const liveRes = await sendCharacterCommand(state.charId, {
         type: "updateConfig",
-        config: state.draftConfig,
+        config: draft,
       });
       if (!liveRes.ok) {
         setStatus(`套用到目前角色失敗：${liveRes.error}`, "err");
@@ -1801,7 +1891,7 @@
         for (let i = 0; i < targets.length; i += 1) {
           const target = targets[i];
           setStatus(`正在同步寫入配置「${target.name}」（${i + 1}/${targets.length}）…`);
-          const merged = mergeSelectedKeys(target.config, state.draftConfig, leafIdsForProfiles);
+          const merged = mergeSelectedKeys(target.config, draft, leafIdsForProfiles);
           const res = await sendCharacterCommand(state.charId, {
             type: "profileSave",
             name: target.name,
@@ -2216,6 +2306,7 @@
     if (target === "current") state.draftConfig = cloneJson(config);
     state.fullConfigErrors.clear();
     state.fullConfigPending.clear();
+    state.rotationTargetEdits.clear();
   }
 
   function hasFullConfigEdits() {
@@ -2237,6 +2328,10 @@
   }
 
   function blockUnsavedConfig() {
+    if (state.rotationTargetEdits.size || getRotationMapIds(state.toolDraft).length > ROTATION_MAX_MAPS) {
+      setStatus("請先在巡迴分頁儲存套用。", "err");
+      return true;
+    }
     if (blockUnsavedFullConfig()) return true;
     if (!hasCurrentToolEdits()) return false;
     const message = "目前角色有未儲存的修改，請先套用設定。";
@@ -2259,7 +2354,9 @@
     const label = adding ? "新增" : deleting ? "刪除" : "啟用";
     const target = state.fullConfigTarget;
     const selected = state.snapshot.profiles.find(({ name }) => target === `profile:${name}`);
-    if (adding ? hasCurrentToolEdits() && blockUnsavedConfig() : !selected || blockUnsavedConfig()) return;
+    if (adding ? (hasCurrentToolEdits() || state.rotationTargetEdits.size
+      || getRotationMapIds(state.toolDraft).length > ROTATION_MAX_MAPS) && blockUnsavedConfig()
+      : !selected || blockUnsavedConfig()) return;
     if (adding && (state.fullConfigErrors.size || state.fullConfigPending.size)) {
       return setStatus("請先修正無效欄位，再將草稿另存為新配置。", "err");
     }
@@ -2311,7 +2408,7 @@
     }
   }
 
-  async function executeFullConfigSave() {
+  async function executeFullConfigSave(draft = state.fullConfigDraft) {
     if (state.busy || !state.snapshot || !state.fullConfigDraft || !state.charId) return;
     if (state.fullConfigErrors.size) {
       const [key, message] = state.fullConfigErrors.entries().next().value;
@@ -2327,7 +2424,7 @@
         fresh,
         state.fullConfigTarget,
         state.fullConfigBase || {},
-        state.fullConfigDraft
+        draft
       );
       const changedCommands = commands.filter((command) => {
         const existing = command.type === "updateConfig"
@@ -3033,8 +3130,58 @@
   }
 
   // =========================================================================
-  // Shortcut: Simplified official mapRotation editor
+  // Shortcut: Official mapRotation editor
   // =========================================================================
+
+  async function saveRotation() {
+    if (state.busy || !state.toolDraft || !state.charId) return;
+    const draft = cloneJson(state.toolDraft);
+    const maps = draft.mapRotation?.maps || [];
+    const editingCurrent = state.fullConfigTarget === "current";
+    if (draft.mapRotation?.enabled && maps.length < 2) {
+      return setStatus("啟用地圖輪替至少需要 2 張地圖。", "err");
+    }
+    if (maps.length <= ROTATION_MAX_MAPS) {
+      try {
+        applyRotationTargets(draft, maps, state.rotationTargetEdits);
+      } catch (err) {
+        return setStatus(err.message, "err");
+      }
+      return editingCurrent
+        ? saveDraftToCurrentAndProfiles(["map.location"], draft)
+        : executeFullConfigSave(draft);
+    }
+
+    state.busy = true;
+    renderModal();
+    const saved = [];
+    let applied = false;
+    try {
+      const fresh = await fetchCharacterSnapshot(state.charId);
+      const base = editingCurrent ? state.snapshot.config : state.fullConfigBase;
+      const latest = resolveConfigTarget(fresh, state.fullConfigTarget).config;
+      const merged = mergeConfigChanges(base, draft, latest);
+      const commands = buildRotationChain(merged, state.rotationTargetEdits, fresh.profiles);
+      for (const command of commands) {
+        const saving = command.type === "profileSave";
+        setStatus(`正在${saving ? "儲存" : "啟用"}配置「${command.name}」…`);
+        const result = await sendCharacterCommand(state.charId, command);
+        if (!result.ok) throw new Error(`「${command.name}」：${result.error}`);
+        if (saving) saved.push(command.name);
+        else applied = true;
+      }
+      state.snapshot = await fetchCharacterSnapshot(state.charId);
+      loadFullConfigTarget("current");
+      setStatus(`已儲存 ${getRotationSegments(maps).length} 段巡迴配置，並啟用「${commands.at(-1).name}」。`, "ok");
+    } catch (err) {
+      const progress = applied ? "已啟用第 1 段，重新讀取失敗"
+        : saved.length ? `已儲存 ${saved.join("、")}，尚未啟用` : "巡迴儲存失敗";
+      setStatus(`${progress}：${err.message}`, "err");
+    } finally {
+      state.busy = false;
+      renderModal();
+    }
+  }
 
   function renderRotationTools() {
     const cfg = state.toolDraft;
@@ -3050,8 +3197,16 @@
     state.rotationDefaultMinutes = defaultMinutes;
     rotation.maps = rotation.maps.map((entry) => normalizeRotationMapEntry(entry, defaultMinutes));
     const usedIds = new Set(rotation.maps.map((entry) => entry.mapId).filter(Boolean));
-    const addCandidates = (state.catalog.mapsList || []).filter((m) => !usedIds.has(m.id));
-    if (!state.rotationAddMapId || usedIds.has(state.rotationAddMapId)) {
+    const segments = getRotationSegments(rotation.maps);
+    const chained = segments.length > 1;
+    const getMapMonsters = (map) => [...new Set(map?.monsterIds || [])]
+      .map((id) => state.catalog.monstersById.get(id))
+      .filter(Boolean);
+    const addCandidates = (state.catalog.mapsList || []).filter((map) =>
+      !usedIds.has(map.id) && (state.rotationBossFilter === "all"
+        || getMapMonsters(map).some(({ boss }) => String(boss) === state.rotationBossFilter))
+    );
+    if (!addCandidates.some(({ id }) => id === state.rotationAddMapId)) {
       state.rotationAddMapId = addCandidates[0]?.id || "";
     }
 
@@ -3071,9 +3226,6 @@
     };
 
     const addMap = () => {
-      if (rotation.maps.length >= ROTATION_MAX_MAPS) {
-        return setStatus(`官方輪替最多 ${ROTATION_MAX_MAPS} 張地圖。`, "err");
-      }
       const mapId = state.rotationAddMapId;
       if (!mapId) return setStatus("沒有可加入的地圖。", "err");
       if (usedIds.has(mapId)) return setStatus("此地圖已在巡迴清單中。", "err");
@@ -3084,6 +3236,7 @@
     };
 
     const removeAt = (index) => {
+      state.rotationTargetEdits.delete(rotation.maps[index].mapId);
       rotation.maps.splice(index, 1);
       setStatus(`已移除第 ${index + 1} 站。`, "ok");
       touch();
@@ -3104,7 +3257,7 @@
     };
 
     const optionsBar = createEl("fieldset", { class: "xp-group" }, [
-      createEl("legend", { class: "legend" }, ["官方地圖輪替（選圖／停留）"]),
+      createEl("legend", { class: "legend" }, ["官方地圖輪替"]),
       createEl("div", { class: "rbs-row", style: "margin-bottom: 5px;" }, [
         createEl("label", { class: "rbs-check" }, [
           createEl("input", {
@@ -3115,7 +3268,7 @@
           }),
           "啟用地圖輪替",
         ]),
-        createEl("span", { class: "rbs-dim" }, [`${rotation.maps.length}／${ROTATION_MAX_MAPS} 站`]),
+        createEl("span", { class: "rbs-dim" }, [`${rotation.maps.length} 站・共 ${segments.length} 段`]),
       ]),
       createEl("div", { class: "rbs-row" }, [
         createEl("label", { class: "rbs-check" }, [
@@ -3148,6 +3301,14 @@
     const addBar = createEl("div", { class: "xp-sunken rbs-between", style: "padding: 5px 8px;" }, [
       createEl("div", { class: "rbs-row" }, [
         createEl("span", {}, ["加入地圖"]),
+        createEl("select", {
+          class: "xp-input",
+          "aria-label": "依出沒怪物篩選地圖",
+          disabled: state.busy,
+          onChange: (e) => { state.rotationBossFilter = e.target.value; renderModal(); },
+        }, [["all", "所有地圖"], ["2", "MVP 出沒"], ["1", "BOSS／Mini 出沒"]].map(([value, label]) =>
+          createEl("option", { value, selected: value === state.rotationBossFilter }, [label])
+        )),
         createEl(
           "select",
           {
@@ -3164,14 +3325,41 @@
         createEl("button", {
           type: "button",
           class: "xp-btn small",
-          disabled: state.busy || !addCandidates.length || rotation.maps.length >= ROTATION_MAX_MAPS,
+          disabled: state.busy || !addCandidates.length,
           onClick: addMap,
         }, ["加入"]),
       ]),
     ]);
 
+    const renderTargets = (mapId) => {
+      const monsters = getMapMonsters(state.catalog.mapsById.get(mapId))
+        .sort((a, b) => b.boss - a.boss || a.lv - b.lv);
+      if (!monsters.length) return null;
+      const targets = findMapOverride(cfg, mapId)?.targets;
+      const whitelist = state.rotationTargetEdits.get(mapId) ?? targets?.whitelist ?? cfg.targets?.whitelist ?? [];
+      const selected = new Set(monsters.filter(({ id }) => whitelist.includes(id)).map(({ id }) => id));
+      const summary = createEl("summary", {}, [`指定怪物（${selected.size}）`]);
+      return createEl("details", {}, [summary, ...monsters.map((monster) =>
+        createEl("label", { class: "rbs-check", style: "display: flex;" }, [
+          createEl("input", {
+            type: "checkbox", checked: selected.has(monster.id), disabled: state.busy,
+            onChange: (e) => {
+              if (e.target.checked) selected.add(monster.id);
+              else selected.delete(monster.id);
+              state.rotationTargetEdits.set(mapId, [...selected]);
+              summary.textContent = `指定怪物（${selected.size}）`;
+            },
+          }),
+          `${monster.name}${monster.boss === 2 ? "（MVP）" : monster.boss === 1 ? "（BOSS／Mini）" : ""}`,
+        ])
+      )]);
+    };
+
     const rows = rotation.maps.map((entry, index) => createEl("tr", {}, [
-        createEl("td", { class: "rbs-dim", style: "width: 36px;" }, [String(index + 1).padStart(2, "0")]),
+        createEl("td", { class: "rbs-dim" }, [
+          String(index + 1),
+          chained && createEl("div", {}, [`第 ${Math.floor(index / ROTATION_CHAIN_CAPACITY) + 1}／${segments.length} 段`]),
+        ]),
         createEl("td", {}, [
           createEl(
             "select",
@@ -3185,6 +3373,7 @@
                   setStatus("此地圖已在巡迴清單中。", "err");
                   return renderModal();
                 }
+                if (nextId !== entry.mapId) state.rotationTargetEdits.delete(entry.mapId);
                 entry.mapId = nextId;
                 touch();
               },
@@ -3197,6 +3386,7 @@
               }, [`${m.name} (${m.id})`])
             )
           ),
+          renderTargets(entry.mapId),
         ]),
         createEl("td", { style: "width: 110px;" }, [
           createEl("input", {
@@ -3253,8 +3443,10 @@
       optionsBar,
       addBar,
       tableWrap,
-      createEl("div", { class: "rbs-dim" }, ["變更會寫入目前編輯配置草稿；按下方「儲存套用」直接套到遊戲／配置。"]),
-      state.fullConfigTarget === "current" && renderSyncTargetsStrip(),
+      createEl("div", { class: "rbs-dim" }, [chained
+        ? "每段最多 11 站＋1 個交接地圖。儲存後啟用第 1 段，抵達交接地圖時切換，末段接回第 1 段。"
+        : "展開各站的「指定怪物」即可勾選；清空清單會取消該站的指定怪物限制。"]),
+      !chained && state.fullConfigTarget === "current" && renderSyncTargetsStrip(),
     ]);
   }
 
@@ -3644,9 +3836,13 @@
     const syncCount = state.saveTargetProfiles.size;
     const batch = state.batchOpen;
     const batchApply = batch && state.batchPanel === "batch";
+    const rotationSave = !batch && (selected.id === "rotation" || state.rotationTargetEdits.size
+      || getRotationMapIds(state.toolDraft).length > ROTATION_MAX_MAPS);
+    const chained = rotationSave && getRotationMapIds(state.toolDraft).length > ROTATION_MAX_MAPS;
     const editLeaf = LEAF_BY_ID.get(state.editLeafId);
     const label = batchApply
       ? `套用到已選配置（${state.selectedProfiles.size} 份）`
+      : chained ? "儲存並啟用串接巡迴"
       : editingCurrent
       ? syncCount ? `套用到目前角色＋${syncCount} 份配置` : "套用到目前角色"
       : `儲存配置 ${state.fullConfigTarget.slice("profile:".length)}`;
@@ -3666,6 +3862,7 @@
         : !state.toolDraft),
       onClick: batchApply ? executeBatchApply
         : batch ? saveLeafEdit
+        : rotationSave ? saveRotation
         : editingCurrent ? () => saveDraftToCurrentAndProfiles(selected.leaves)
         : executeFullConfigSave,
     }, [state.busy ? "處理中…" : label]);
@@ -3980,6 +4177,9 @@
       getRotationMapIds,
       syncLockMapFromRotation,
       ROTATION_MAX_MAPS,
+      getRotationSegments,
+      applyRotationTargets,
+      buildRotationChain,
     };
     return;
   }
