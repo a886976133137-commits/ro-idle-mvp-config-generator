@@ -13,6 +13,12 @@ const {
   getDropsForMaps,
   applyRotationRarePickup,
   compareVersions,
+  normalizeRotationMinutes,
+  ensureMapRotation,
+  normalizeRotationMapEntry,
+  getRotationMapIds,
+  syncLockMapFromRotation,
+  ROTATION_MAX_MAPS,
   SECTION_DEFS,
   FULL_CONFIG_SCHEMA,
   fullConfigDefault,
@@ -249,8 +255,8 @@ test("每次進入遊戲都會立即檢查已發布腳本版本", () => {
   assert.match(source, /https:\/\/mark09012003\.github\.io\/ro-idle-mvp-config-generator\/userscripts\/ro-idle-batch-profile-sync\.user\.js/);
   assert.match(source, /\$\{SCRIPT_UPDATE_URL\}\?check=\$\{Date\.now\(\)\}/);
   assert.match(source, /GM_info\?\.script\?\.version/);
-  assert.match(source, /const SCRIPT_VERSION = "4\.3\.10";/);
-  assert.match(source, /\/\/ @version\s+4\.3\.10/);
+  assert.match(source, /const SCRIPT_VERSION = "4\.3\.11";/);
+  assert.match(source, /\/\/ @version\s+4\.3\.11/);
   assert.match(source, /if \(document\.body\) mount\(\);/);
 });
 
@@ -390,7 +396,7 @@ test("主視窗以非 xp-btn 清單選擇配置，右側只呈現所選工具分
   const nodes = () => flattenNodes(editor.render());
   const tabs = () => nodes().filter((node) => node.role === "tab");
   const panel = () => nodes().find((node) => node.role === "tabpanel");
-  assert.deepEqual(tabs().map((node) => node.children[0]), ["掉落物管理", "怪物控制"]);
+  assert.deepEqual(tabs().map((node) => node.children[0]), ["掉落物管理", "怪物控制", "巡迴"]);
   assert.ok(editor.targets().every((node) => !node.className?.includes("xp-btn")));
   assert.equal(tabs()[0]["aria-selected"], "true");
   assert.equal(tabs()[0]["aria-pressed"], "true");
@@ -424,8 +430,13 @@ test("主視窗以非 xp-btn 清單選擇配置，右側只呈現所選工具分
   assert.ok(!nodes().some((node) => node.children[0] === "選擇區塊"));
   nodes().find((node) => node.children[0] === "返回設定").click();
   assert.equal(panel()["aria-labelledby"], "rbs-tab-monsters");
-});
 
+  tabs()[2].click();
+  assert.equal(tabs()[2]["aria-selected"], "true");
+  assert.equal(tabs()[2]["aria-pressed"], "true");
+  assert.equal(panel()["aria-labelledby"], "rbs-tab-rotation");
+  assert.equal(nodes().filter((node) => node.role === "tabpanel").length, 1);
+});
 test("區塊配置視窗可選區塊並用 schema 表單編輯後儲存", async () => {
   const editor = createProfileEditorFixture();
   await editor.load();
@@ -828,4 +839,99 @@ test("巡迴必撿超過 50 種時整批確認，確認後各圖取掉落率最�
   assert.equal(applyRotationRarePickup(original, catalog, ["c"], () => {
     assert.fail("剛好達到上限時不應要求確認");
   }).mapCount, 1);
+});
+
+test("巡迴 helper 正規化分鐘、啟用結構並同步 lockMap", () => {
+  assert.equal(ROTATION_MAX_MAPS, 12);
+  assert.equal(normalizeRotationMinutes(15), 15);
+  assert.equal(normalizeRotationMinutes(0, 10), 10);
+  assert.equal(normalizeRotationMinutes(999, 10), 10);
+  assert.deepEqual(normalizeRotationMapEntry("pay_fild01", 20), { mapId: "pay_fild01", minutes: 20 });
+  assert.deepEqual(normalizeRotationMapEntry({ mapId: "gef_fild00", minutes: 7 }, 10), {
+    mapId: "gef_fild00",
+    minutes: 7,
+  });
+  const cfg = {};
+  const rotation = ensureMapRotation(cfg);
+  rotation.enabled = true;
+  rotation.maps = [{ mapId: "a", minutes: 12 }, { mapId: "b", minutes: 8 }];
+  assert.deepEqual(getRotationMapIds(cfg), ["a", "b"]);
+  syncLockMapFromRotation(cfg);
+  assert.equal(cfg.lockMap, "a");
+});
+
+test("巡迴分頁可編輯 mapRotation 並經儲存套用寫入草稿", async () => {
+  const editor = createProfileEditorFixture();
+  await editor.load();
+  editor.state.catalog = {
+    mapsById: new Map([
+      ["pay_fild01", { id: "pay_fild01", name: "斐揚南部", monsterIds: [] }],
+      ["gef_fild00", { id: "gef_fild00", name: "吉芬原野", monsterIds: [] }],
+      ["moc_fild01", { id: "moc_fild01", name: "蘇克拉特沙漠", monsterIds: [] }],
+    ]),
+    mapsList: [
+      { id: "pay_fild01", name: "斐揚南部", monsterIds: [] },
+      { id: "gef_fild00", name: "吉芬原野", monsterIds: [] },
+      { id: "moc_fild01", name: "蘇克拉特沙漠", monsterIds: [] },
+    ],
+    monstersById: new Map(),
+    itemsById: new Map(),
+    itemsList: [],
+  };
+  const find = (predicate) => flattenNodes(editor.render()).find(predicate);
+  find((node) => node.id === "rbs-tab-rotation").click();
+  assert.equal(editor.state.toolTab, "rotation");
+  assert.ok(find((node) => node.tag === "label" && node.children[1] === "啟用地圖輪替"));
+  assert.ok(find((node) => node.children[0] === "巡迴各圖全設必撿"));
+  assert.ok(find((node) => node.children[0] === "套用到全部站點"));
+  assert.doesNotMatch(
+    readProjectFile("userscripts/ro-idle-batch-profile-sync.user.js"),
+    /三種模式\.zip|JSON 下載/
+  );
+
+  editor.state.toolDraft.mapRotation = {
+    enabled: true,
+    maps: [
+      { mapId: "pay_fild01", minutes: 10 },
+      { mapId: "gef_fild00", minutes: 15 },
+    ],
+    leaveAfterMvp: true,
+    skipMvpDown: true,
+  };
+  syncLockMapFromRotation(editor.state.toolDraft);
+  assert.equal(editor.state.toolDraft.lockMap, "pay_fild01");
+  await find((node) => node.children[0] === "套用到目前角色").click();
+  assert.equal(editor.commands[0].type, "updateConfig");
+  assert.deepEqual(editor.commands[0].config.mapRotation, {
+    enabled: true,
+    maps: [
+      { mapId: "pay_fild01", minutes: 10 },
+      { mapId: "gef_fild00", minutes: 15 },
+    ],
+    leaveAfterMvp: true,
+    skipMvpDown: true,
+  });
+  assert.equal(editor.commands[0].config.lockMap, "pay_fild01");
+});
+
+test("原生地圖輪替區塊提供巡迴快捷入口", () => {
+  const editor = createProfileEditorFixture();
+  editor.legends.length = 0;
+  editor.legends.push({
+    textContent: "地圖輪替",
+    children: [],
+    querySelector(selector) {
+      const value = selector.match(/data-rbs-embed="([^"]+)"/)?.[1];
+      return this.children.find((child) => child.attributes?.["data-rbs-embed"] === value) || null;
+    },
+    appendChild(child) { this.children.push(child); },
+  });
+  editor.embedIntoGameDom();
+  assert.equal(editor.legends[0].children[0].children[0], "[強化地圖巡迴]");
+  assert.equal(editor.legends[0].children[1].children[0], "[套用到其他配置]");
+  editor.state.open = false;
+  editor.legends[0].children[0].click({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(editor.state.toolTab, "rotation");
+  assert.equal(editor.state.batchOpen, false);
+  assert.equal(editor.state.open, true);
 });

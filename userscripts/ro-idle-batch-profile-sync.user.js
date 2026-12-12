@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置 — 配置強化助手（完整設定介面）
 // @namespace    https://github.com/mark09012003/ro-idle-mvp-config-generator
-// @version      4.3.10
-// @description  使用 ro-idle.app 原生介面樣式，提供掉落物管理、怪物控制，以及可編輯各區塊設定的配置視窗。
+// @version      4.3.11
+// @description  使用 ro-idle.app 原生介面樣式，提供掉落物管理、怪物控制、簡易地圖巡迴，以及可編輯各區塊設定的配置視窗。
 // @author       mark09012003
 // @license      MIT
 // @homepageURL  https://github.com/mark09012003/ro-idle-mvp-config-generator
@@ -23,7 +23,8 @@
   const STYLE_ID = "ro-batch-sync-style";
   const BACKDROP_ID = "ro-batch-sync-backdrop";
   const UPDATE_NOTICE_ID = "ro-batch-sync-update-notice";
-  const SCRIPT_VERSION = "4.3.10";
+  const SCRIPT_VERSION = "4.3.11";
+  const ROTATION_MAX_MAPS = 12;
   const SCRIPT_UPDATE_URL = "https://mark09012003.github.io/ro-idle-mvp-config-generator/userscripts/ro-idle-batch-profile-sync.user.js";
   const BACKUP_KEY_PREFIX = "ro-idle:batch-sync:backup:";
   const CATALOG_CACHE_KEY = "ro-idle:batch-sync:catalog:v3";
@@ -457,8 +458,8 @@
     { match: "箭矢與魔力礦石", leaves: ["items.restock", "items.townBuy"] },
     { match: "休息與撿取", leaves: ["recovery.sit", "items.loot"], quickTab: "loot" },
     { match: "依地圖另外設定", leaves: ["map.location"], quickTab: "loot" },
-    { match: "掛機地圖", leaves: ["map.location"] },
-    { match: "地圖輪替", leaves: ["map.location"] },
+    { match: "掛機地圖", leaves: ["map.location"], quickTab: "rotation" },
+    { match: "地圖輪替", leaves: ["map.location"], quickTab: "rotation" },
     { match: "選怪", leaves: ["map.monsters"], quickTab: "monsters" },
     { match: "怪物控制", leaves: ["map.monsters"], quickTab: "monsters" },
     { match: "逃生", leaves: ["escape", "other.limits"] },
@@ -1556,6 +1557,9 @@
     mobFilter: "all", // "all" | "boss" | "normal" | "aggro" | "configured"
     mobSearch: "",
     mobShowAllCatalog: false,
+    // Rotation shortcut
+    rotationDefaultMinutes: 10,
+    rotationAddMapId: "",
     // Save targets for loot and monster shortcuts
     saveTargetProfiles: new Set(),
     statusText: "準備就緒。",
@@ -1704,6 +1708,70 @@
         createEl("optgroup", { label: "全部掛機地圖" }, otherOpts),
       ]
     );
+  }
+
+  function normalizeRotationMinutes(raw, fallback = 10) {
+    const n = Math.round(Number(raw));
+    if (Number.isFinite(n) && n >= 1 && n <= 600) return n;
+    return fallback;
+  }
+
+  function ensureMapRotation(cfg) {
+    if (!cfg.mapRotation || typeof cfg.mapRotation !== "object") {
+      cfg.mapRotation = { enabled: false, maps: [] };
+    }
+    if (!Array.isArray(cfg.mapRotation.maps)) cfg.mapRotation.maps = [];
+    return cfg.mapRotation;
+  }
+
+  function normalizeRotationMapEntry(entry, defaultMinutes = 10) {
+    if (typeof entry === "string") {
+      return { mapId: entry, minutes: normalizeRotationMinutes(defaultMinutes, 10) };
+    }
+    const mapId = String(entry?.mapId || "");
+    return {
+      mapId,
+      minutes: normalizeRotationMinutes(entry?.minutes, defaultMinutes),
+    };
+  }
+
+  function getRotationMapIds(cfg) {
+    return (cfg?.mapRotation?.maps || [])
+      .map((m) => (typeof m === "string" ? m : m?.mapId))
+      .filter(Boolean);
+  }
+
+  function syncLockMapFromRotation(cfg) {
+    const firstId = getRotationMapIds(cfg)[0];
+    if (cfg?.mapRotation?.enabled && firstId) cfg.lockMap = firstId;
+  }
+
+  function runRotationRarePickupByMap() {
+    const cfg = state.toolDraft;
+    if (!cfg) return setStatus("尚無角色設定資料。", "err");
+    const rotationMapIds = getRotationMapIds(cfg);
+    if (!cfg?.mapRotation?.enabled || !rotationMapIds.length) {
+      return setStatus("目前配置沒有啟用巡迴地圖，請先加入並啟用輪替。", "err");
+    }
+    if (!state.catalog) {
+      return setStatus(state.catalogError ? `道具目錄載入失敗：${state.catalogError}` : "正在載入官方道具目錄…", "err");
+    }
+    try {
+      const result = applyRotationRarePickup(cfg, state.catalog, rotationMapIds, (message) => window.confirm(message));
+      if (!result) return setStatus("已取消巡迴各圖全設必撿。");
+      if (!result.mapCount) return setStatus("巡迴地圖沒有可設定的掉落物。", "err");
+      state.toolDraft = result.config;
+      state.lootScope = "map";
+      state.lootMapId = rotationMapIds[0];
+      state.lootSource = "rotation";
+      setStatus(
+        `已將 ${result.mapCount} 張巡迴地圖的掉落物設為必撿${result.truncatedMaps ? `，其中 ${result.truncatedMaps} 張僅保留掉落率最高的前 ${OVERRIDE_PICK_MAX} 種` : ""}。按下方「儲存套用」寫入遊戲。`,
+        "ok"
+      );
+    } catch (err) {
+      setStatus(`無法建立巡迴地圖覆寫：${err?.message || String(err)}`, "err");
+    }
+    renderModal();
   }
 
   // =========================================================================
@@ -2505,31 +2573,6 @@
       renderModal();
     };
 
-    const setRotationDropsRarePickupByMap = () => {
-      const rotationMapIds = (cfg?.mapRotation?.maps || [])
-        .map((m) => typeof m === "string" ? m : m?.mapId)
-        .filter(Boolean);
-      if (!cfg?.mapRotation?.enabled || !rotationMapIds.length) {
-        return setStatus("目前配置沒有啟用巡迴地圖，請先在遊戲設定地圖輪替。", "err");
-      }
-      try {
-        const result = applyRotationRarePickup(cfg, state.catalog, rotationMapIds, (message) => window.confirm(message));
-        if (!result) return setStatus("已取消巡迴各圖全設必撿。");
-        if (!result.mapCount) return setStatus("巡迴地圖沒有可設定的掉落物。", "err");
-        state.toolDraft = result.config;
-        state.lootScope = "map";
-        state.lootMapId = rotationMapIds[0];
-        state.lootSource = "rotation";
-        setStatus(
-          `已將 ${result.mapCount} 張巡迴地圖的掉落物設為必撿${result.truncatedMaps ? `，其中 ${result.truncatedMaps} 張僅保留掉落率最高的前 ${OVERRIDE_PICK_MAX} 種` : ""}。按下方「儲存套用」寫入遊戲。`,
-          "ok"
-        );
-      } catch (err) {
-        setStatus(`無法建立巡迴地圖覆寫：${err?.message || String(err)}`, "err");
-      }
-      renderModal();
-    };
-
     const toggleSingle = (itemId, kind) => {
       const id = Number(itemId);
       if (state.lootScope === "map" && isMapLootAction(kind) && !dropIds.has(id)) return;
@@ -2664,7 +2707,7 @@
     const bulkBar = createEl("div", { class: "xp-sunken rbs-between", style: "padding: 5px 8px;" }, [
       createEl("span", {}, [`篩選結果：${items.length} 項${items.length > displayItems.length ? `（顯示前 ${displayItems.length} 項，一鍵動作會套用全部 ${items.length} 項）` : ""}`]),
       createEl("div", { class: "rbs-btn-group" }, [
-        createEl("button", { type: "button", class: "xp-btn small", onClick: setRotationDropsRarePickupByMap }, ["巡迴各圖全設必撿"]),
+        createEl("button", { type: "button", class: "xp-btn small", onClick: runRotationRarePickupByMap }, ["巡迴各圖全設必撿"]),
         createEl("button", { type: "button", class: "xp-btn small", onClick: () => runBulk("rarePickup", "全部必撿直進背包") }, ["全部直進背包（必撿）"]),
         createEl("button", { type: "button", class: "xp-btn small", onClick: () => runBulk("priority", "全部設優先撿") }, ["全部優先撿"]),
         createEl("button", { type: "button", class: "xp-btn small", onClick: () => runBulk("storage", "全部設存倉") }, ["全部存倉"]),
@@ -2985,6 +3028,326 @@
       scopeBar,
       presetBar,
       tableWrap,
+      state.fullConfigTarget === "current" && renderSyncTargetsStrip(),
+    ]);
+  }
+
+  // =========================================================================
+  // Shortcut: Simplified official mapRotation editor
+  // =========================================================================
+
+  function renderRotationTools() {
+    const cfg = state.toolDraft;
+    if (!cfg) return createEl("div", { class: "rbs-dim" }, ["尚無角色設定資料。"]);
+    if (!state.catalog) {
+      return createEl("div", { class: "xp-sunken rbs-status is-err" }, [
+        state.catalogError ? `地圖目錄載入失敗：${state.catalogError}` : "正在載入官方地圖目錄…",
+      ]);
+    }
+
+    const rotation = ensureMapRotation(cfg);
+    const defaultMinutes = normalizeRotationMinutes(state.rotationDefaultMinutes, 10);
+    state.rotationDefaultMinutes = defaultMinutes;
+    rotation.maps = rotation.maps.map((entry) => normalizeRotationMapEntry(entry, defaultMinutes));
+    const usedIds = new Set(rotation.maps.map((entry) => entry.mapId).filter(Boolean));
+    const addCandidates = (state.catalog.mapsList || []).filter((m) => !usedIds.has(m.id));
+    if (!state.rotationAddMapId || usedIds.has(state.rotationAddMapId)) {
+      state.rotationAddMapId = addCandidates[0]?.id || "";
+    }
+
+    const touch = () => {
+      syncLockMapFromRotation(cfg);
+      renderModal();
+    };
+
+    const setEnabled = (enabled) => {
+      rotation.enabled = Boolean(enabled);
+      if (rotation.enabled && rotation.maps.length < 2) {
+        setStatus("官方地圖輪替至少需要 2 張地圖；可先加入地圖後再啟用。", "err");
+      } else {
+        setStatus(rotation.enabled ? "已啟用地圖輪替。按下方「儲存套用」寫入遊戲。" : "已關閉地圖輪替。按下方「儲存套用」寫入遊戲。", "ok");
+      }
+      touch();
+    };
+
+    const addMap = () => {
+      if (rotation.maps.length >= ROTATION_MAX_MAPS) {
+        return setStatus(`官方輪替最多 ${ROTATION_MAX_MAPS} 張地圖。`, "err");
+      }
+      const mapId = state.rotationAddMapId;
+      if (!mapId) return setStatus("沒有可加入的地圖。", "err");
+      if (usedIds.has(mapId)) return setStatus("此地圖已在巡迴清單中。", "err");
+      rotation.maps.push({ mapId, minutes: defaultMinutes });
+      state.rotationAddMapId = "";
+      setStatus(`已加入巡迴地圖（目前 ${rotation.maps.length} 站）。`, "ok");
+      touch();
+    };
+
+    const removeAt = (index) => {
+      rotation.maps.splice(index, 1);
+      setStatus(`已移除第 ${index + 1} 站。`, "ok");
+      touch();
+    };
+
+    const moveAt = (index, delta) => {
+      const next = index + delta;
+      if (next < 0 || next >= rotation.maps.length) return;
+      const [row] = rotation.maps.splice(index, 1);
+      rotation.maps.splice(next, 0, row);
+      touch();
+    };
+
+    const applyMinutesAll = () => {
+      for (const entry of rotation.maps) entry.minutes = defaultMinutes;
+      setStatus(`已將全部站點設為 ${defaultMinutes} 分鐘。`, "ok");
+      touch();
+    };
+
+    const optionsBar = createEl("fieldset", { class: "xp-group" }, [
+      createEl("legend", { class: "legend" }, ["官方地圖輪替（mapRotation）"]),
+      createEl("div", { class: "rbs-row", style: "margin-bottom: 5px;" }, [
+        createEl("label", { class: "rbs-check" }, [
+          createEl("input", {
+            type: "checkbox",
+            checked: Boolean(rotation.enabled),
+            disabled: state.busy,
+            onChange: (e) => setEnabled(e.target.checked),
+          }),
+          "啟用地圖輪替",
+        ]),
+        createEl("span", { class: "rbs-dim" }, [`${rotation.maps.length}／${ROTATION_MAX_MAPS} 站`]),
+      ]),
+      createEl("div", { class: "rbs-row", style: "margin-bottom: 5px;" }, [
+        createEl("label", { class: "rbs-check" }, [
+          "預設每站停留",
+          createEl("input", {
+            type: "number",
+            class: "xp-input",
+            style: "width: 72px; margin: 0 4px;",
+            min: 1,
+            max: 600,
+            step: 1,
+            value: defaultMinutes,
+            disabled: state.busy,
+            onChange: (e) => {
+              state.rotationDefaultMinutes = normalizeRotationMinutes(e.target.value, defaultMinutes);
+              renderModal();
+            },
+          }),
+          "分鐘",
+        ]),
+        createEl("button", {
+          type: "button",
+          class: "xp-btn small",
+          disabled: state.busy || !rotation.maps.length,
+          onClick: applyMinutesAll,
+        }, ["套用到全部站點"]),
+      ]),
+      createEl("div", { class: "rbs-row" }, [
+        createEl("label", { class: "rbs-check" }, [
+          createEl("input", {
+            type: "checkbox",
+            checked: Boolean(rotation.leaveAfterMvp),
+            disabled: state.busy,
+            onChange: (e) => {
+              rotation.leaveAfterMvp = e.target.checked;
+              touch();
+            },
+          }),
+          "打倒 MVP 就換下一張",
+        ]),
+        createEl("label", { class: "rbs-check" }, [
+          createEl("input", {
+            type: "checkbox",
+            checked: Boolean(rotation.stayForMvp),
+            disabled: state.busy,
+            onChange: (e) => {
+              rotation.stayForMvp = e.target.checked;
+              if (rotation.stayForMvp && !rotation.stayForMvpMin) rotation.stayForMvpMin = 10;
+              touch();
+            },
+          }),
+          "MVP 還活著就留下來打，最多再等",
+          createEl("input", {
+            type: "number",
+            class: "xp-input",
+            style: "width: 64px; margin: 0 4px;",
+            min: 1,
+            max: 120,
+            step: 1,
+            value: Number.isInteger(rotation.stayForMvpMin) ? rotation.stayForMvpMin : 10,
+            disabled: state.busy || !rotation.stayForMvp,
+            onChange: (e) => {
+              const n = Math.round(Number(e.target.value));
+              rotation.stayForMvpMin = Number.isFinite(n) ? Math.max(1, Math.min(120, n)) : 10;
+              touch();
+            },
+          }),
+          "分鐘",
+        ]),
+        createEl("label", { class: "rbs-check" }, [
+          createEl("input", {
+            type: "checkbox",
+            checked: Boolean(rotation.skipMvpDown),
+            disabled: state.busy,
+            onChange: (e) => {
+              rotation.skipMvpDown = e.target.checked;
+              touch();
+            },
+          }),
+          "MVP 還在重生的地圖直接跳過",
+        ]),
+      ]),
+      createEl("div", { class: "rbs-row", style: "margin-top: 5px;" }, [
+        createEl("label", { class: "rbs-check" }, [
+          createEl("input", {
+            type: "checkbox",
+            checked: rotation.bossWait !== false,
+            disabled: state.busy,
+            onChange: (e) => {
+              rotation.bossWait = e.target.checked;
+              if (rotation.bossWait && rotation.bossWaitMin == null) rotation.bossWaitMin = 10;
+              touch();
+            },
+          }),
+          "時間到了還在打 MVP，等打完再換，最多再等",
+          createEl("input", {
+            type: "number",
+            class: "xp-input",
+            style: "width: 64px; margin: 0 4px;",
+            min: 0,
+            max: 60,
+            step: 1,
+            value: Number.isInteger(rotation.bossWaitMin) ? rotation.bossWaitMin : 10,
+            disabled: state.busy || rotation.bossWait === false,
+            onChange: (e) => {
+              const n = Math.round(Number(e.target.value));
+              rotation.bossWaitMin = Number.isFinite(n) ? Math.max(0, Math.min(60, n)) : 10;
+              touch();
+            },
+          }),
+          "分鐘",
+        ]),
+      ]),
+    ]);
+
+    const addBar = createEl("div", { class: "xp-sunken rbs-between", style: "padding: 5px 8px;" }, [
+      createEl("div", { class: "rbs-row" }, [
+        createEl("span", {}, ["加入地圖"]),
+        createEl(
+          "select",
+          {
+            class: "xp-input",
+            disabled: state.busy || !addCandidates.length,
+            onChange: (e) => { state.rotationAddMapId = e.target.value; },
+          },
+          addCandidates.length
+            ? addCandidates.map((m) =>
+              createEl("option", { value: m.id, selected: m.id === state.rotationAddMapId }, [`${m.name} (${m.id})`])
+            )
+            : [createEl("option", { value: "" }, ["沒有可加入的地圖"])]
+        ),
+        createEl("button", {
+          type: "button",
+          class: "xp-btn small",
+          disabled: state.busy || !addCandidates.length || rotation.maps.length >= ROTATION_MAX_MAPS,
+          onClick: addMap,
+        }, ["加入"]),
+      ]),
+      createEl("div", { class: "rbs-btn-group" }, [
+        createEl("button", {
+          type: "button",
+          class: "xp-btn small",
+          disabled: state.busy || !rotation.enabled || !rotation.maps.length,
+          onClick: runRotationRarePickupByMap,
+        }, ["巡迴各圖全設必撿"]),
+      ]),
+    ]);
+
+    const rows = rotation.maps.map((entry, index) => createEl("tr", {}, [
+        createEl("td", { class: "rbs-dim", style: "width: 36px;" }, [String(index + 1).padStart(2, "0")]),
+        createEl("td", {}, [
+          createEl(
+            "select",
+            {
+              class: "xp-input",
+              disabled: state.busy,
+              onChange: (e) => {
+                const nextId = e.target.value;
+                if (!nextId) return;
+                if (nextId !== entry.mapId && usedIds.has(nextId)) {
+                  setStatus("此地圖已在巡迴清單中。", "err");
+                  return renderModal();
+                }
+                entry.mapId = nextId;
+                touch();
+              },
+            },
+            (state.catalog.mapsList || []).map((m) =>
+              createEl("option", {
+                value: m.id,
+                selected: m.id === entry.mapId,
+                disabled: usedIds.has(m.id) && m.id !== entry.mapId,
+              }, [`${m.name} (${m.id})`])
+            )
+          ),
+        ]),
+        createEl("td", { style: "width: 110px;" }, [
+          createEl("input", {
+            type: "number",
+            class: "xp-input",
+            style: "width: 72px;",
+            min: 1,
+            max: 600,
+            step: 1,
+            value: entry.minutes,
+            disabled: state.busy,
+            onChange: (e) => {
+              entry.minutes = normalizeRotationMinutes(e.target.value, defaultMinutes);
+              touch();
+            },
+          }),
+          createEl("span", { class: "rbs-dim", style: "margin-left: 4px;" }, ["分"]),
+        ]),
+        createEl("td", { style: "width: 150px;" }, [
+          createEl("div", { class: "rbs-btn-group" }, [
+            createEl("button", {
+              type: "button", class: "xp-btn small", disabled: state.busy || index === 0,
+              onClick: () => moveAt(index, -1),
+            }, ["▲"]),
+            createEl("button", {
+              type: "button", class: "xp-btn small", disabled: state.busy || index >= rotation.maps.length - 1,
+              onClick: () => moveAt(index, 1),
+            }, ["▼"]),
+            createEl("button", {
+              type: "button", class: "xp-btn small", disabled: state.busy,
+              onClick: () => removeAt(index),
+            }, ["移除"]),
+          ]),
+        ]),
+      ]));
+
+    const tableWrap = createEl("div", { class: "xp-sunken rbs-table-scroll" }, [
+      createEl("table", { class: "rbs-table" }, [
+        createEl("thead", {}, [
+          createEl("tr", {}, [
+            createEl("th", {}, ["#"]),
+            createEl("th", {}, ["地圖"]),
+            createEl("th", {}, ["停留"]),
+            createEl("th", {}, ["排序"]),
+          ]),
+        ]),
+        createEl("tbody", {}, rows.length
+          ? rows
+          : [createEl("tr", {}, [createEl("td", { colSpan: 4, class: "rbs-dim" }, ["尚未加入巡迴地圖，請從上方選圖加入。"])])]),
+      ]),
+    ]);
+
+    return createEl("div", { class: "rbs-table-panel" }, [
+      optionsBar,
+      addBar,
+      tableWrap,
+      createEl("div", { class: "rbs-dim" }, ["變更會寫入目前編輯配置草稿；按下方「儲存套用」直接套到遊戲／配置。"]),
       state.fullConfigTarget === "current" && renderSyncTargetsStrip(),
     ]);
   }
@@ -3318,6 +3681,7 @@
   const TOOL_TABS = [
     { id: "loot", label: "掉落物管理", render: renderLootTools, leaves: ["items.autoStorage", "items.autoSell", "items.loot", "map.location"] },
     { id: "monsters", label: "怪物控制", render: renderMonsterTools, leaves: ["map.monsters", "map.location"] },
+    { id: "rotation", label: "巡迴", render: renderRotationTools, leaves: ["map.location"] },
   ];
 
   function selectToolTab(id) {
@@ -3328,7 +3692,7 @@
   }
 
   function renderConfigTabs() {
-    const selected = TOOL_TABS.find(({ id }) => id === state.toolTab);
+    const selected = TOOL_TABS.find(({ id }) => id === state.toolTab) || TOOL_TABS[0];
     const tabs = createEl("div", { class: "rbs-tool-tabs", role: "tablist", "aria-label": "掛機設定" },
       TOOL_TABS.map(({ id, label }, index) => {
         const selected = state.toolTab === id;
@@ -3344,10 +3708,15 @@
           disabled: state.busy,
           onClick: () => selectToolTab(id),
           onKeydown: (event) => {
-            const offsets = { ArrowLeft: 1 - index, ArrowRight: 1 - index, Home: 0, End: 1 };
-            if (!Object.hasOwn(offsets, event.key)) return;
+            const nextIndex = {
+              ArrowLeft: (index + TOOL_TABS.length - 1) % TOOL_TABS.length,
+              ArrowRight: (index + 1) % TOOL_TABS.length,
+              Home: 0,
+              End: TOOL_TABS.length - 1,
+            }[event.key];
+            if (typeof nextIndex !== "number") return;
             event.preventDefault();
-            selectToolTab(TOOL_TABS[offsets[event.key]].id);
+            selectToolTab(TOOL_TABS[nextIndex].id);
           },
         }, [label]);
       })
@@ -3628,6 +3997,13 @@
           "data-rbs-embed": "section-quick",
           onClick: (event) => { event.preventDefault(); event.stopPropagation(); openModal({ shortcut: "monsters" }); },
         }, ["[強化怪物控制]"]));
+      } else if (entry.quickTab === "rotation") {
+        legend.appendChild(createEl("button", {
+          type: "button",
+          class: "rbs-legend-link",
+          "data-rbs-embed": "section-quick",
+          onClick: (event) => { event.preventDefault(); event.stopPropagation(); openModal({ shortcut: "rotation" }); },
+        }, ["[強化地圖巡迴]"]));
       }
       legend.appendChild(createEl("button", {
         type: "button",
@@ -3692,6 +4068,12 @@
       getDropsForMaps,
       applyRotationRarePickup,
       compareVersions,
+      normalizeRotationMinutes,
+      ensureMapRotation,
+      normalizeRotationMapEntry,
+      getRotationMapIds,
+      syncLockMapFromRotation,
+      ROTATION_MAX_MAPS,
     };
     return;
   }
