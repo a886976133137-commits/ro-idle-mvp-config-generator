@@ -11,7 +11,7 @@ const {
   upsertMonsterRule,
   ensureSingleMapOverride,
   getDropsForMaps,
-  applyRotationLootPriority,
+  applyRotationRarePickup,
   compareVersions,
   SECTION_DEFS,
   FULL_CONFIG_SCHEMA,
@@ -169,14 +169,16 @@ test("巡迴地圖會逐圖建立 mapOverrides 優先撿取", () => {
     rarePickup: [300],
     mapOverrides: [{ maps: ["a", "b"], rarePickup: [100, 300] }],
   };
-  const result = applyRotationLootPriority(original, catalog, ["a", "b"]);
+  const result = applyRotationRarePickup(original, catalog, ["a", "b"], () => {
+    assert.fail("未超限時不應要求確認");
+  });
   assert.deepEqual(original.mapOverrides, [{ maps: ["a", "b"], rarePickup: [100, 300] }]);
   assert.deepEqual(result.config.rarePickup, [300]);
   assert.deepEqual(result.config.mapOverrides, [
-    { maps: ["b"], lootPriority: { items: [100, 300] } },
-    { maps: ["a"], lootPriority: { items: [100, 200] }, rarePickup: [200] },
+    { maps: ["b"], rarePickup: [100, 300] },
+    { maps: ["a"], rarePickup: [100, 200] },
   ]);
-  assert.equal(result.rareDrops, 1);
+  assert.equal(result.mapCount, 2);
 });
 
 test("精簡掉落目錄中的怪物掉落都有道具資料", () => {
@@ -247,8 +249,8 @@ test("每次進入遊戲都會立即檢查已發布腳本版本", () => {
   assert.match(source, /https:\/\/mark09012003\.github\.io\/ro-idle-mvp-config-generator\/userscripts\/ro-idle-batch-profile-sync\.user\.js/);
   assert.match(source, /\$\{SCRIPT_UPDATE_URL\}\?check=\$\{Date\.now\(\)\}/);
   assert.match(source, /GM_info\?\.script\?\.version/);
-  assert.match(source, /const SCRIPT_VERSION = "4\.3\.9";/);
-  assert.match(source, /\/\/ @version\s+4\.3\.9/);
+  assert.match(source, /const SCRIPT_VERSION = "4\.3\.10";/);
+  assert.match(source, /\/\/ @version\s+4\.3\.10/);
   assert.match(source, /if \(document\.body\) mount\(\);/);
 });
 
@@ -779,4 +781,51 @@ test("目前角色沒有已存配置時仍顯示同步區塊", async () => {
   const sync = form.children[1];
   assert.match(sync.children[0].children[0], /^同時同步到其他已存配置/);
   assert.equal(sync.children[1].children[0], "目前沒有已存配置。");
+});
+
+test("巡迴必撿超過 50 種時整批確認，確認後各圖取掉落率最高的 50 種", () => {
+  const ids = Array.from({ length: 52 }, (_, i) => i + 1);
+  const drops = ids.map((id) => [id, id <= 3 ? 1 : id, 0]);
+  const catalog = {
+    mapsById: new Map([
+      ["a", { name: "地圖 A", monsterIds: [1] }],
+      ["b", { name: "地圖 B", monsterIds: [2] }],
+      ["c", { name: "地圖 C", monsterIds: [3] }],
+    ]),
+    monstersById: new Map([
+      [1, { name: "A", drops }],
+      [2, { name: "B", drops: drops.slice(0, 51) }],
+      [3, { name: "C", drops: drops.slice(0, 50) }],
+    ]),
+    itemsById: new Map(ids.map((id) => [id, { id }])),
+  };
+  const original = { mapOverrides: [{ maps: ["a"], rarePickup: [2], lootPriority: { items: [8] } }] };
+  const before = structuredClone(original);
+  let prompts = 0;
+  const checkMessage = (message) => {
+    prompts += 1;
+    assert.match(message, /地圖 A（a）：52 種/);
+    assert.match(message, /地圖 B（b）：51 種/);
+    assert.doesNotMatch(message, /地圖 C/);
+  };
+
+  assert.equal(applyRotationRarePickup(original, catalog, ["a", "b", "c"], (message) => {
+    checkMessage(message);
+    return false;
+  }), null);
+  const result = applyRotationRarePickup(original, catalog, ["a", "b", "c"], (message) => {
+    checkMessage(message);
+    return true;
+  });
+  assert.equal(prompts, 2);
+  assert.deepEqual(original, before);
+  const [a, b, c] = result.config.mapOverrides;
+  assert.deepEqual(a.rarePickup, [...ids.slice(3).reverse(), 1]);
+  assert.deepEqual(a.lootPriority, { items: [8] });
+  assert.deepEqual(b.rarePickup, [...ids.slice(3, 51).reverse(), 1, 2]);
+  assert.equal(c.rarePickup.length, 50);
+  assert.equal(result.truncatedMaps, 2);
+  assert.equal(applyRotationRarePickup(original, catalog, ["c"], () => {
+    assert.fail("剛好達到上限時不應要求確認");
+  }).mapCount, 1);
 });

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         北歐神話：諾倫放置 — 配置強化助手（完整設定介面）
 // @namespace    https://github.com/mark09012003/ro-idle-mvp-config-generator
-// @version      4.3.9
+// @version      4.3.10
 // @description  使用 ro-idle.app 原生介面樣式，提供掉落物管理、怪物控制，以及可編輯各區塊設定的配置視窗。
 // @author       mark09012003
 // @license      MIT
@@ -23,7 +23,7 @@
   const STYLE_ID = "ro-batch-sync-style";
   const BACKDROP_ID = "ro-batch-sync-backdrop";
   const UPDATE_NOTICE_ID = "ro-batch-sync-update-notice";
-  const SCRIPT_VERSION = "4.3.9";
+  const SCRIPT_VERSION = "4.3.10";
   const SCRIPT_UPDATE_URL = "https://mark09012003.github.io/ro-idle-mvp-config-generator/userscripts/ro-idle-batch-profile-sync.user.js";
   const BACKUP_KEY_PREFIX = "ro-idle:batch-sync:backup:";
   const CATALOG_CACHE_KEY = "ro-idle:batch-sync:catalog:v3";
@@ -1052,31 +1052,34 @@
     return [...byItem.values()];
   }
 
-  function applyRotationLootPriority(config, catalog, mapIds) {
-    const next = cloneJson(config && typeof config === "object" ? config : {});
+  function applyRotationRarePickup(config, catalog, mapIds, confirmOverflow) {
     const uniqueMapIds = [...new Set((mapIds || []).filter(Boolean))];
-    let totalDrops = 0;
-    let rareDrops = 0;
-    let truncatedMaps = 0;
-    let truncatedRareMaps = 0;
-    for (const mapId of uniqueMapIds) {
-      const drops = getDropsForMap(catalog, mapId)
-        .sort((a, b) => (b.maxRate || 0) - (a.maxRate || 0) || a.id - b.id);
-      totalDrops += drops.length;
-      const ids = drops.map((item) => item.id);
-      const dropIds = new Set(ids);
-      const result = applyBulkLootAction(next, ids, "priority", mapId, dropIds);
-      if (result.note) truncatedMaps += 1;
-      const rare = drops.filter((item) => item.isCard || item.isMvpDrop || (item.maxRate > 0 && item.maxRate <= 10));
-      rareDrops += rare.length;
-      const rareIds = rare.map((item) => item.id);
-      if (drops.length) {
-        delete findMapOverride(next, mapId).rarePickup;
-      }
-      const rareResult = applyBulkLootAction(next, rareIds, "rarePickup", mapId, dropIds);
-      if (rareResult.note) truncatedRareMaps += 1;
+    const maps = uniqueMapIds.map((mapId) => ({
+      mapId,
+      drops: getDropsForMap(catalog, mapId)
+        .sort((a, b) => (b.maxRate || 0) - (a.maxRate || 0) || a.id - b.id),
+    })).filter(({ drops }) => drops.length);
+    const overflowMaps = maps.filter(({ drops }) => drops.length > OVERRIDE_PICK_MAX);
+    if (overflowMaps.length) {
+      const details = overflowMaps.map(({ mapId, drops }) => {
+        const name = catalog.mapsById.get(mapId)?.name;
+        return name ? `${name}（${mapId}）：${drops.length} 種` : `${mapId}：${drops.length} 種`;
+      });
+      const message = [
+        `以下巡迴地圖的掉落物超過單圖必撿上限 ${OVERRIDE_PICK_MAX} 種：`,
+        ...details,
+        `確定後，各超限地圖只會將掉落率最高的前 ${OVERRIDE_PICK_MAX} 種設為必撿。取消則整批不變更。`,
+      ].join("\n");
+      if (!confirmOverflow?.(message)) return null;
     }
-    return { config: next, mapCount: uniqueMapIds.length, totalDrops, rareDrops, truncatedMaps, truncatedRareMaps };
+
+    const next = cloneJson(config && typeof config === "object" ? config : {});
+    for (const { mapId, drops } of maps) {
+      delete ensureSingleMapOverride(next, mapId).rarePickup;
+      const ids = drops.slice(0, OVERRIDE_PICK_MAX).map((item) => item.id);
+      applyBulkLootAction(next, ids, "rarePickup", mapId, new Set(drops.map((item) => item.id)));
+    }
+    return { config: next, mapCount: maps.length, truncatedMaps: overflowMaps.length };
   }
 
   // =========================================================================
@@ -2502,7 +2505,7 @@
       renderModal();
     };
 
-    const setRotationDropsPriorityByMap = () => {
+    const setRotationDropsRarePickupByMap = () => {
       const rotationMapIds = (cfg?.mapRotation?.maps || [])
         .map((m) => typeof m === "string" ? m : m?.mapId)
         .filter(Boolean);
@@ -2510,13 +2513,15 @@
         return setStatus("目前配置沒有啟用巡迴地圖，請先在遊戲設定地圖輪替。", "err");
       }
       try {
-        const result = applyRotationLootPriority(cfg, state.catalog, rotationMapIds);
+        const result = applyRotationRarePickup(cfg, state.catalog, rotationMapIds, (message) => window.confirm(message));
+        if (!result) return setStatus("已取消巡迴各圖全設必撿。");
+        if (!result.mapCount) return setStatus("巡迴地圖沒有可設定的掉落物。", "err");
         state.toolDraft = result.config;
         state.lootScope = "map";
         state.lootMapId = rotationMapIds[0];
         state.lootSource = "rotation";
         setStatus(
-          `已將 ${result.mapCount} 張巡迴地圖分別納入 mapOverrides：各圖掉落物設為優先撿取，並將卡片、MVP 稀有掉落與掉落率 ≤0.1% 的 ${result.rareDrops} 項設為必撿${result.truncatedMaps ? `；其中 ${result.truncatedMaps} 張的優先撿取超過單圖 50 項上限，已保留掉落率較高的前 50 項` : ""}${result.truncatedRareMaps ? `；另有 ${result.truncatedRareMaps} 張的必撿項目達上限` : ""}。按下方「儲存套用」寫入遊戲。`,
+          `已將 ${result.mapCount} 張巡迴地圖的掉落物設為必撿${result.truncatedMaps ? `，其中 ${result.truncatedMaps} 張僅保留掉落率最高的前 ${OVERRIDE_PICK_MAX} 種` : ""}。按下方「儲存套用」寫入遊戲。`,
           "ok"
         );
       } catch (err) {
@@ -2659,7 +2664,7 @@
     const bulkBar = createEl("div", { class: "xp-sunken rbs-between", style: "padding: 5px 8px;" }, [
       createEl("span", {}, [`篩選結果：${items.length} 項${items.length > displayItems.length ? `（顯示前 ${displayItems.length} 項，一鍵動作會套用全部 ${items.length} 項）` : ""}`]),
       createEl("div", { class: "rbs-btn-group" }, [
-        createEl("button", { type: "button", class: "xp-btn small", onClick: setRotationDropsPriorityByMap }, ["巡迴各圖全設優先撿"]),
+        createEl("button", { type: "button", class: "xp-btn small", onClick: setRotationDropsRarePickupByMap }, ["巡迴各圖全設必撿"]),
         createEl("button", { type: "button", class: "xp-btn small", onClick: () => runBulk("rarePickup", "全部必撿直進背包") }, ["全部直進背包（必撿）"]),
         createEl("button", { type: "button", class: "xp-btn small", onClick: () => runBulk("priority", "全部設優先撿") }, ["全部優先撿"]),
         createEl("button", { type: "button", class: "xp-btn small", onClick: () => runBulk("storage", "全部設存倉") }, ["全部存倉"]),
@@ -3685,7 +3690,7 @@
       ensureSingleMapOverride,
       cleanupEmptyMapOverrides,
       getDropsForMaps,
-      applyRotationLootPriority,
+      applyRotationRarePickup,
       compareVersions,
     };
     return;
