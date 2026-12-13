@@ -2385,6 +2385,9 @@ SOFTWARE.
         targetStatus.set(id, selected);
       }
     }
+    if (rulesById.size > 500) {
+      throw new Error(`單份設定檔合計 ${rulesById.size} 筆怪物規則，超出遊戲 500 筆上限。`);
+    }
     return {rulesById, targets};
   }
   function planOfficialSegments(route, options) {
@@ -2425,7 +2428,7 @@ SOFTWARE.
           }],
         };
       } catch {
-        // Fall through to multi-profile chaining when monster rules conflict
+        // Fall through to multi-profile chaining when monster rules exceed 500 or conflict
       }
     }
 
@@ -2434,6 +2437,12 @@ SOFTWARE.
     }
     const n = route.length;
     const rowMeta = route.map(row => extractRowRulesAndTargets(row, options));
+    for (let i = 0; i < n; i++) {
+      if (rowMeta[i].rowIds.length > 500) {
+        throw new Error(`單張地圖「${route[i].map.name}」超出遊戲的 500 筆怪物規則上限。`);
+      }
+    }
+
     const canAppendRules = (rulesById, targetStatus, meta) => {
       let extraCount = 0;
       for (const [id, rule, selected] of meta.rowRules) {
@@ -2447,6 +2456,7 @@ SOFTWARE.
           extraCount++;
         }
       }
+      if (rulesById.size + extraCount > 500) return {ok: false, reason: "monster-limit"};
       return {ok: true, reason: null};
     };
 
@@ -2499,7 +2509,7 @@ SOFTWARE.
       }
     }
     if (!visited[n]) {
-      throw new Error("目前路線無法切分為合法的官方地圖輪替串接（請確認無相鄰重複地圖，且無規則衝突）。");
+      throw new Error("目前路線無法切分為合法的官方地圖輪替串接（請確認無相鄰重複地圖，且單段加上交接點不超出 500 筆怪物規則／無衝突）。");
     }
 
     const bounds = [];
@@ -2525,7 +2535,7 @@ SOFTWARE.
         } else if (prevMapIds.has(route[start].map.id) || (end < n && prevMapIds.has(route[end].map.id))) {
           splitReason = `因「${route[start].map.name}」或重複地圖須避開單配置重複，自動切分串接`;
         } else {
-          splitReason = "為避開單配置內重複地圖或規則衝突自動切分";
+          splitReason = "為避開單配置內重複地圖、怪物上限或規則衝突自動切分";
         }
       }
       return {
@@ -2596,6 +2606,7 @@ SOFTWARE.
           }
         }
       }
+      if (rowIds.length > 500) throw new Error("單張地圖超出遊戲的 500 筆怪物規則上限。");
       const rowRules = rowIds.map(id => {
         const sourceId = useTransformedTarget && id === 1874 ? 1873 : id;
         const selected = row.targets.includes(sourceId);
@@ -2619,7 +2630,8 @@ SOFTWARE.
       const manualSplit = Boolean(row.splitBefore) && group.length > 0;
       const duplicateInGroup = groupMapIds.has(row.map.id);
       const hitsCapacity = group.length === capacity;
-      if (manualSplit || hitsCapacity || conflicts || duplicateInGroup) {
+      const hitsMonsterLimit = new Set([...monsters, ...rowIds]).size > 500;
+      if (manualSplit || hitsCapacity || hitsMonsterLimit || conflicts || duplicateInGroup) {
         const prevName = profileLabel(groups.length);
         groups.push({name: prevName, segment: group, rulesById, splitReason: pendingSplitReason});
         pendingSplitReason = manualSplit
@@ -2628,7 +2640,9 @@ SOFTWARE.
             ? `因「${row.map.name}」已在配置 ${prevName} 出現，自動切分以區分順序`
             : conflicts
               ? "因怪物規則與前段不同而自動切分"
-              : `達每份配置上限（${capacity} 站）`;
+              : hitsMonsterLimit
+                ? "達單配置 500 筆怪物規則上限"
+                : `達每份配置上限（${capacity} 站）`;
         group = [];
         groupMapIds = new Set();
         monsters = new Set();
@@ -5759,18 +5773,6 @@ function computeRouteSplitPreview(targetRoute = route) {
         supportOnly,
         partySize: value("partySize") || 1,
       });
-      // Safety: if route is long but only 1 group returned, force capacity split
-      if (groups.length <= 1 && targetRoute.length > 11) {
-        const forced = [];
-        for (let i = 0; i < targetRoute.length; i += 11) {
-          forced.push({
-            name: String(forced.length + 1).padStart(2, "0"),
-            segment: targetRoute.slice(i, i + 11),
-            splitReason: "達單份官方輪替串接上限（11 站＋1 交接點）",
-          });
-        }
-        return {groups: forced, error: null};
-      }
       return {groups, error: null};
     }
     const {groups} = RoConfigBuilder.planSegments(targetRoute, {
@@ -5783,17 +5785,7 @@ function computeRouteSplitPreview(targetRoute = route) {
     });
     return {groups, error: null};
   } catch (error) {
-    // Fallback: still produce capacity-based groups so the UI shows configs
-    const cap = isOfficialRotation() ? 11 : (Number(value("groupSize")) || 8);
-    const fallbackGroups = [];
-    for (let i = 0; i < targetRoute.length; i += cap) {
-      fallbackGroups.push({
-        name: String(fallbackGroups.length + 1).padStart(2, "0"),
-        segment: targetRoute.slice(i, i + cap),
-        splitReason: error.message,
-      });
-    }
-    return {groups: fallbackGroups, error: error.message};
+    return {groups: [], error: error.message};
   }
 }
 
