@@ -2189,11 +2189,8 @@ main:has(#generator[data-guided]) .section-index-bar,
   <div class="macro-toolbar-actions">
     <select id="add-macro-preset" aria-label="套用常用巨集範本">
       <option value="">＋ 套用常用範本…</option>
-      <option value="holywater">製作聖水（聖水不足時施放）</option>
-      <option value="selfbuff">自動補放技能（缺狀態時自補）</option>
-      <option value="overweight">負重過高回城開倉</option>
-      <option value="homun">定時餵食生命體</option>
-      <option value="arrow">箭矢不足自動製作</option>
+      <option value="gospel">聖音取消（同圖隊友少於 10 人時施放聖音）</option>
+      <option value="aspersion">撒水取消（有撒水祈福時卸武器換坎普茲弓）</option>
     </select>
     <button class="btn primary" id="add-macro" type="button">＋ 新增巨集</button>
   </div>
@@ -7074,40 +7071,26 @@ const collapsedMacros = new WeakSet();
 const macroStepLabels = {skill: "放技能", item: "用道具", equip: "換上裝備", unequip: "卸下裝備", wait: "等待", fly: "用蒼蠅翅膀", butterfly: "用蝴蝶翅膀", town: "回城補給後回來", macro: "接著執行巨集", homunFeed: "餵生命體", arrow: "製作箭矢", produce: "製作物品", quiver: "做成箭矢筒", log: "在紀錄顯示", stop: "停止掛機"};
 
 const macroPresets = {
-  holywater: () => ({
-    name: "自動製作聖水",
-    cooldownSec: 15,
-    cond: {engaged: false, itemBelow: {itemId: 523, qty: 5}, itemMin: {itemId: 713, qty: 1}},
-    steps: [{do: "skill", skill: "AL_HOLYWATER", lv: 1}],
-    _generatorPosition: "last",
+  gospel: () => ({
+    name: "聖音取消",
+    cooldownSec: 5,
+    enabled: true,
+    once: false,
+    cond: {partyBelow: 10},
+    steps: [{do: "skill", skill: "PA_GOSPEL", lv: 10}],
+    _generatorPosition: "first",
   }),
-  selfbuff: () => ({
-    name: "自動補放技能",
-    cooldownSec: 10,
-    cond: {selfLacks: ["AL_BLESSING"], spAbove: 20},
-    steps: [{do: "skill", skill: "AL_BLESSING", lv: 10, target: "self"}],
-    _generatorPosition: "last",
-  }),
-  overweight: () => ({
-    name: "超重回城開倉",
-    cooldownSec: 60,
-    cond: {weightAbove: 80, engaged: false},
-    steps: [{do: "town", storage: true}],
-    _generatorPosition: "last",
-  }),
-  homun: () => ({
-    name: "自動餵食生命體",
-    cooldownSec: 300,
-    cond: {minIntervalSec: 300},
-    steps: [{do: "homunFeed"}],
-    _generatorPosition: "last",
-  }),
-  arrow: () => ({
-    name: "箭矢不足自動製作",
-    cooldownSec: 30,
-    cond: {engaged: false, itemBelow: {itemId: 1750, qty: 200}},
-    steps: [{do: "arrow", source: 713, times: 5}],
-    _generatorPosition: "last",
+  aspersion: () => ({
+    name: "撒水取消",
+    cooldownSec: 5,
+    enabled: true,
+    once: false,
+    cond: {selfHas: ["PR_ASPERSIO"]},
+    steps: [
+      {do: "unequip", slot: "weapon"},
+      {do: "equip", itemId: 1705},
+    ],
+    _generatorPosition: "first",
   }),
 };
 
