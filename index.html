@@ -5759,6 +5759,18 @@ function computeRouteSplitPreview(targetRoute = route) {
         supportOnly,
         partySize: value("partySize") || 1,
       });
+      // Safety: if route is long but only 1 group returned, force capacity split
+      if (groups.length <= 1 && targetRoute.length > 11) {
+        const forced = [];
+        for (let i = 0; i < targetRoute.length; i += 11) {
+          forced.push({
+            name: String(forced.length + 1).padStart(2, "0"),
+            segment: targetRoute.slice(i, i + 11),
+            splitReason: "達單份官方輪替串接上限（11 站＋1 交接點）",
+          });
+        }
+        return {groups: forced, error: null};
+      }
       return {groups, error: null};
     }
     const {groups} = RoConfigBuilder.planSegments(targetRoute, {
@@ -5771,7 +5783,17 @@ function computeRouteSplitPreview(targetRoute = route) {
     });
     return {groups, error: null};
   } catch (error) {
-    return {groups: [], error: error.message};
+    // Fallback: still produce capacity-based groups so the UI shows configs
+    const cap = isOfficialRotation() ? 11 : (Number(value("groupSize")) || 8);
+    const fallbackGroups = [];
+    for (let i = 0; i < targetRoute.length; i += cap) {
+      fallbackGroups.push({
+        name: String(fallbackGroups.length + 1).padStart(2, "0"),
+        segment: targetRoute.slice(i, i + cap),
+        splitReason: error.message,
+      });
+    }
+    return {groups: fallbackGroups, error: error.message};
   }
 }
 
